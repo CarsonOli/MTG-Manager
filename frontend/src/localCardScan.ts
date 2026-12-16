@@ -1,10 +1,12 @@
+import { localContrast } from './localContrast'
 import { createWorker, OEM, PSM, type Worker } from 'tesseract.js'
 import { simd } from 'wasm-feature-detect'
 import fastCorePath from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
 import workerPath from 'tesseract.js/dist/worker.min.js?url'
 import corePath from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url'
 import languagePath from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url'
-import { createTitleMatcher } from './titleMatcher'
+import { alignedTitleStrip, type TitleRegion } from './titleStrip'
+import { bodyTextRepeatsTitle, createTitleMatcher } from './titleMatcher'
 
 type Hit = { name: string; score: number; x: number; y: number; height: number }
 
@@ -13,33 +15,11 @@ function enhanceTitles(canvas: HTMLCanvasElement, isolateLetters: boolean) {
   const ctx = canvas.getContext('2d')!
   const { width, height } = canvas
   const frame = ctx.getImageData(0, 0, width, height)
-  const gray = new Uint8Array(width * height)
-  const stride = width + 1
-  const sums = new Uint32Array(stride * (height + 1))
-  for (let y = 0; y < height; y++) {
-    let row = 0
-    for (let x = 0; x < width; x++) {
-      const i = y * width + x
-      gray[i] = (frame.data[i * 4] * 77 + frame.data[i * 4 + 1] * 150 + frame.data[i * 4 + 2] * 29) >> 8
-      row += gray[i]
-      sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + row
-    }
-  }
-  const radius = Math.max(3, Math.round(width / 85))
-  const ink = new Uint8Array(gray.length)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = y * width + x
-      const l = Math.max(0, x - radius), r = Math.min(width, x + radius + 1)
-      const t = Math.max(0, y - radius), b = Math.min(height, y + radius + 1)
-      const sum = sums[b * stride + r] - sums[t * stride + r] - sums[b * stride + l] + sums[t * stride + l]
-      const mean = sum / ((r - l) * (b - t))
-      // Support both black-on-light and white-on-dark title treatments.
-      const dark = mean > 95 && mean - gray[i] > 24
-      const light = mean < 145 && gray[i] - mean > 58 && gray[i] > 175
-      ink[i] = Number(dark || light)
-      frame.data.fill(!isolateLetters && dark ? 0 : 255, i * 4, i * 4 + 3)
-    }
+  const ink = localContrast(frame, Math.max(3, Math.round(width / 85)), {
+    darkBackground: 95, darkContrast: 24, lightBackground: 145, lightContrast: 58, lightPixel: 175,
+  })
+  for (let i = 0; i < ink.length; i++) {
+    frame.data.fill(!isolateLetters && (ink[i] & 1) ? 0 : 255, i * 4, i * 4 + 3)
   }
   if (isolateLetters) paintLetterShapes(ink, frame)
   ctx.putImageData(frame, 0, 0)
@@ -109,6 +89,12 @@ async function readColumns(worker: Worker, image: ImageBitmap, count: number, ca
   signal: AbortSignal, progress: (text: string) => void) {
   await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT })
   const match = createTitleMatcher(catalog.values())
+  // Some short names are also the first word of longer legendary card titles.
+  const prefixes = new Set<string>()
+  for (const name of catalog.values()) {
+    const comma = name.indexOf(',')
+    if (comma > 0) prefixes.add(name.slice(0, comma))
+  }
   const columns = []
   const columnWidth = image.width / count
   for (let c = 0; c < count; c++) {
@@ -146,7 +132,7 @@ async function readColumns(worker: Worker, image: ImageBitmap, count: number, ca
     // Re-read gaps between recognized title bars only when the spacing forms a regular stack.
     drawOriginal()
     hits.sort((a, b) => a.y - b.y)
-    await readGaps(worker, canvas, hits, match, signal)
+    await reviewTitleRows(worker, canvas, hits, match, signal, columnWidth * scale, prefixes)
     columns.push(hits.sort((a, b) => a.y - b.y).map(hit => ({ name: hit.name, uncertain: hit.score < 1 })))
     canvas.width = canvas.height = 0
   }
@@ -154,15 +140,24 @@ async function readColumns(worker: Worker, image: ImageBitmap, count: number, ca
 }
 
 // A missing row is only added when its own crop produces a catalog match.
-async function readGaps(worker: Worker, canvas: HTMLCanvasElement, hits: Hit[],
-  match: ReturnType<typeof createTitleMatcher>, signal: AbortSignal) {
+async function reviewTitleRows(worker: Worker, canvas: HTMLCanvasElement, hits: Hit[],
+  match: ReturnType<typeof createTitleMatcher>, signal: AbortSignal, columnWidth: number, prefixes: Set<string>) {
   const anchors = hits.filter(hit => hit.name.length > 3)
   if (anchors.length < 4) return
   const gaps = anchors.slice(1).map((hit, i) => hit.y - anchors[i].y)
   const ordered = [...gaps].sort((a, b) => a - b)
   const pitch = ordered[Math.floor(ordered.length / 3)]
   if (pitch <= 0 || gaps.filter(gap => Math.abs(gap - pitch) < pitch * 0.25).length < 2) return
-  const regions: { x: number; y: number; height: number }[] = []
+  const heights = anchors.map(hit => hit.height).sort((a, b) => a - b)
+  const letterHeight = Math.min(pitch / 2, heights[Math.floor(heights.length / 2)] * 0.83)
+  const regions: (TitleRegion & { existing?: Hit; repeated?: boolean })[] = []
+  for (const [i, hit] of anchors.entries()) {
+    // Body/flavor text can mention the card name underneath a fully exposed card.
+    // Repeated names at ordinary stack spacing remain independent physical copies.
+    const repeated = i > 0 && gaps[i - 1] > pitch * 2.5 && hit.score < 1 &&
+      anchors[i - 1].name === hit.name
+    if (repeated || prefixes.has(hit.name)) regions.push({ ...hit, existing: hit, repeated })
+  }
   for (let i = 0; i < gaps.length; i++) {
     const steps = Math.round(gaps[i] / pitch)
     if (steps < 2 || steps > 5 || Math.abs(gaps[i] / steps - pitch) > pitch * 0.25) continue
@@ -178,13 +173,39 @@ async function readGaps(worker: Worker, canvas: HTMLCanvasElement, hits: Hit[],
   try {
     for (const region of regions) {
       signal.throwIfAborted()
-      const top = Math.max(0, Math.round(region.y - Math.min(pitch * 0.32, region.height * 0.95)))
-      const bottom = Math.min(canvas.height, Math.round(region.y + Math.min(pitch * 0.32, region.height * 0.95)))
-      const left = Math.max(0, Math.round(region.x - canvas.width * 0.018))
-      const width = Math.min(canvas.width - left, Math.round(canvas.width * 0.69))
-      if (bottom <= top || width < 1) continue
-      const { data } = await worker.recognize(canvas, { rectangle: { left, top, width, height: bottom - top } })
-      const candidate = match(data.text)
+      const readings: string[] = []
+      const options = []
+      for (const lightText of [false, true]) {
+        signal.throwIfAborted()
+        const strip = alignedTitleStrip(canvas, { ...region, height: letterHeight }, pitch, columnWidth, lightText)
+        if (!strip) continue
+        const { data } = await worker.recognize(strip)
+        readings.push(data.text)
+        const option = match(data.text, true)
+        if (option) options.push(option)
+        strip.width = strip.height = 0
+      }
+      options.sort((a, b) => b.score - a.score)
+      const existing = region.existing
+      if (existing) {
+        const full = options.find(option => option.name.startsWith(existing.name + ','))
+        if (full) Object.assign(existing, full)
+        else if (region.repeated && !options.some(option => option.name === existing.name) &&
+          readings.some(line => bodyTextRepeatsTitle(line, existing.name))) {
+          hits.splice(hits.indexOf(existing), 1)
+        }
+        continue
+      }
+      let candidate = options.find(option => option.name.length > 3)
+      if (!candidate) {
+        const top = Math.max(0, Math.round(region.y - Math.min(pitch * 0.32, region.height * 0.95)))
+        const bottom = Math.min(canvas.height, Math.round(region.y + Math.min(pitch * 0.32, region.height * 0.95)))
+        const left = Math.max(0, Math.round(region.x - canvas.width * 0.018))
+        const width = Math.min(canvas.width - left, Math.round(canvas.width * 0.69))
+        if (bottom <= top || width < 1) continue
+        const { data } = await worker.recognize(canvas, { rectangle: { left, top, width, height: bottom - top } })
+        candidate = match(data.text) ?? undefined
+      }
       if (candidate && candidate.name.length > 3 && !hits.some(hit => Math.abs(hit.y - region.y) < pitch * 0.45))
         hits.push({ ...region, ...candidate, score: Math.min(candidate.score, 0.99) })
     }
