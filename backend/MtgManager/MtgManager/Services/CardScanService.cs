@@ -27,7 +27,7 @@ public class CardScanService(HttpClient client, IConfiguration config)
     {
         var key = config["OpenAI:ApiKey"];
         if (string.IsNullOrWhiteSpace(key))
-            throw new ScanException(503, "Photo scanning needs an OpenAI key on the server. You can still enter or paste a decklist.");
+            throw new ScanException(503, "OpenAI vision needs an API key on the server. Choose On-device text scan or paste a decklist.");
         using var bytes = new MemoryStream((int)image.Length);
         await image.CopyToAsync(bytes, ct);
         var data = bytes.ToArray();

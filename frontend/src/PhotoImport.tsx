@@ -10,6 +10,9 @@ type ReviewCard = ReadCard & { include: boolean }
 export function PhotoImport({ path, token, onAdd, onCancel }: {
   path: string; token: string; onAdd: (names: string[]) => void; onCancel: () => void
 }) {
+  const [method, setMethod] = useState<'openai' | 'device'>('openai')
+  const [columnCount, setColumnCount] = useState(4)
+  const [progress, setProgress] = useState('')
   const [camera, setCamera] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState('')
@@ -47,12 +50,23 @@ export function PhotoImport({ path, token, onAdd, onCancel }: {
     setError('')
     setNotice('')
     try {
-      const form = new FormData()
-      form.append('image', file)
-      const result = await apiRequest<{ columns: ReadCard[][] }>(path + '/scan', token, {
-        method: 'POST', body: form, signal: controller.signal,
-      })
-      const catalog = await getCardNameCatalog(AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])).catch(() => null)
+      let result: { columns: ReadCard[][] }
+      let catalog: Map<string, string> | null
+      const getCatalog = () => getCardNameCatalog(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      if (method === 'device') {
+        setProgress('Loading the English card catalog…')
+        catalog = await getCatalog().catch(() => null)
+        if (!catalog) throw new Error('On-device scanning needs the English card catalog. Check your connection and retry.')
+        const { scanOnDevice } = await import('./localCardScan')
+        result = await scanOnDevice(file, columnCount, catalog, controller.signal, setProgress)
+      } else {
+        const form = new FormData()
+        form.append('image', file)
+        result = await apiRequest<{ columns: ReadCard[][] }>(path + '/scan', token, {
+          method: 'POST', body: form, signal: controller.signal,
+        })
+        catalog = await getCatalog().catch(() => null)
+      }
       if (controller.signal.aborted) return
       if (!result.columns.some(col => col.length)) {
         setNotice('No card titles found. Try a closer photo with the names exposed.')
@@ -86,15 +100,35 @@ export function PhotoImport({ path, token, onAdd, onCancel }: {
     {camera && <CardCamera onCapture={choose} onClose={() => setCamera(false)} />}
     {file && preview && <figure><a href={preview} target="_blank" rel="noreferrer" aria-label="Open full-size photo">
       <img className="scan-preview" src={preview} alt="Selected card layout" /></a></figure>}
+    {file && !columns.length && <fieldset className="scan-options" disabled={busy}>
+      <legend>Recognition method</legend>
+      <label><input type="radio" name="scan-method" checked={method === 'openai'}
+        onChange={() => setMethod('openai')} /> OpenAI vision</label>
+      <label><input type="radio" name="scan-method" checked={method === 'device'}
+        onChange={() => setMethod('device')} /> On-device text scan</label>
+      {method === 'device' && <label>Columns in your photo
+        <select value={columnCount} onChange={e => setColumnCount(Number(e.target.value))}>
+          {Array.from({ length: 10 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+        </select>
+        <small>Use evenly spaced columns with clear, upright English titles. Your photo stays on this device.</small>
+      </label>}
+    </fieldset>}
     {file && !columns.length && <button className="button-primary" onClick={scan} disabled={busy || camera}>
-      {busy ? 'Reading card titles…' : 'Scan photo with OpenAI'}</button>}
+      {busy ? 'Reading card titles…' : method === 'device' ? 'Scan on this device' : 'Scan photo with OpenAI'}</button>}
+    {columns.length > 0 && <button className="button-secondary" onClick={() => {
+      if (window.confirm('Discard this scan review and scan the same photo again?')) {
+        setColumns([])
+        setNotice('')
+      }
+    }}>Rescan this photo</button>}
+    {busy && method === 'device' && <p role="status">{progress}</p>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
     {columns.length > 0 && <>
-      <h4>Review {columns.flat().length} detected cards</h4>
-      <p>Check the counts against your photo. Edit names or uncheck extra detections.</p>
+      <h4>Review {columns.flat().length} cards</h4>
+      <p>Compare each column with your photo. Edit titles, add missing cards, or uncheck extra readings.</p>
       {columns.map((col, c) => <details key={c} open={col.some(card => card.uncertain) || undefined}>
-        <summary>Column {c + 1} · {col.length} detected</summary>
+        <summary>Column {c + 1} · {col.length} rows</summary>
         {col.map((card, r) => <div key={r} className="scan-row">
           <input type="checkbox" aria-label={`Include column ${c + 1}, row ${r + 1}`} checked={card.include}
             onChange={e => change(c, r, { include: e.target.checked })} />
@@ -102,6 +136,22 @@ export function PhotoImport({ path, token, onAdd, onCancel }: {
             <input value={card.name} maxLength={250} disabled={!card.include} placeholder="Unreadable title"
               onChange={e => change(c, r, { name: e.target.value })} /></label>
         </div>)}
+        <form className="scan-actions" onSubmit={event => {
+          event.preventDefault()
+          const position = new FormData(event.currentTarget).get('position')
+          const index = position === 'end' ? col.length : Number(position)
+          setColumns(old => old.map((items, i) => i === c
+            ? [...items.slice(0, index), { name: '', uncertain: true, include: true }, ...items.slice(index)]
+            : items))
+        }}>
+          <label>Insert position
+            <select name="position" defaultValue="end">
+              <option value="end">After last row</option>
+              {col.map((_, r) => <option key={r} value={r}>Before row {r + 1}</option>)}
+            </select>
+          </label>
+          <button className="button-text" type="submit">Add missing card to column {c + 1}</button>
+        </form>
       </details>)}
       <button className="button-primary" disabled={!included.length || included.some(card => !card.name.trim())}
         onClick={() => onAdd(included.map(card => card.name.trim()))}>Add {included.length} reviewed cards</button>
