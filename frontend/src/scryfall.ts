@@ -143,3 +143,14 @@ export function getCommanderColorIdentityLookup<T extends ColorIdentityLookup>(
     (item) => item.code && normalizeColorIdentityCode(item.code) === commanderColorCode,
   )
 }
+
+// One catalog download checks an entire photograph, including repeated cards.
+let nameCatalog: Map<string, string> | undefined
+export async function getCardNameCatalog(signal: AbortSignal) {
+  if (nameCatalog) return nameCatalog
+  const response = await fetch(`${scryfallBaseUrl}/catalog/card-names`, { signal })
+  if (!response.ok) throw new Error('Card-name lookup is unavailable.')
+  const { data } = await response.json() as { data: string[] }
+  nameCatalog = new Map(data.map(name => [name.toLowerCase(), name]))
+  return nameCatalog
+}

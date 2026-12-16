@@ -5,6 +5,7 @@
 
 BEGIN;
 
+DROP TABLE IF EXISTS decklists;
 DROP TABLE IF EXISTS decks;
 DROP TABLE IF EXISTS archetypes;
 DROP TABLE IF EXISTS color_identities;
@@ -67,6 +68,15 @@ CREATE TABLE decks (
     CONSTRAINT decks_losses_nonnegative_chk CHECK (losses >= 0),
     CONSTRAINT decks_unique_user_deck_name UNIQUE (user_id, deck_name)
 );
+
+-- Deck metadata and game results have their own update path. A missing row is an empty list.
+CREATE TABLE decklists (
+    deck_id BIGINT PRIMARY KEY REFERENCES decks(deck_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    cards JSONB NOT NULL CHECK (jsonb_typeof(cards) = 'array')
+);
+-- Private lists are accessed through the owner-scoped ASP.NET API.
+ALTER TABLE decklists ENABLE ROW LEVEL SECURITY;
 
 CREATE INDEX idx_decks_user_id ON decks(user_id);
 CREATE INDEX idx_decks_color_identity_id ON decks(color_identity_id);
