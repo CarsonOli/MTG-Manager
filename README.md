@@ -73,3 +73,13 @@ Set this environment variable in Vercel:
 - Supabase GitHub integration can use the `supabase/` directory at the repository root.
 - When Supabase asks for the relative path to the directory containing your `supabase/` folder, enter `.`.
 - `decks` includes `wins` and `losses` columns used by deck statistics.
+
+## Decklists and photo import
+
+Open **Decklist** on a saved deck to type or paste a list, import a photo, or copy a quantity-and-name list. Include the commander if it is part of the physical list. Partial lists are supported. Existing decks start with an empty list and retain their game records.
+
+For an existing installation, apply only the new Supabase migration `supabase/migrations/20261216000000_decklists.sql` after the previous migrations. The root schema also includes the table for fresh databases. The API's database role needs access to the private table (table owner or a backend role with RLS bypass). No new seed rows are required.
+
+To enable photo recognition, set `OpenAI__ApiKey` in the **backend** environment (or `OpenAI:ApiKey` in .NET user secrets). The default vision model is `gpt-5.4-mini`. Override it with `OpenAI__Model` using a Responses API model that supports original-detail images and structured output. Scans use billed API requests, with a per-user limit of 30 requests per hour per running backend instance. Manual decklists work without a provider key.
+
+Use HTTPS or localhost for the in-page camera. Upload accepts JPEG, PNG and WebP up to 12 MB. Tap **Scan photo with OpenAI** to send the image. The app sends the photo with response storage disabled and does not keep a copy in its database. Review the titles and per-column counts, then add the reviewed cards to the draft. Scryfall checks detected names against its English catalog; unreadable or unrecognized titles can be corrected manually. Repeat with another photo or paste missing cards, then save. Repeated names combine into quantities. A revision check prevents stale saves from overwriting a newer list.

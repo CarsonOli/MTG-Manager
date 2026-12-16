@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import './App.css'
+import { DecklistEditor } from './DecklistEditor'
 import { apiRequest } from './api'
 import {
   getCommanderCardByExactName,
@@ -293,6 +294,7 @@ function App() {
   const [colorFilter, setColorFilter] = useState('')
   const [archetypeFilter, setArchetypeFilter] = useState('')
   const [deckSort, setDeckSort] = useState<DeckSortOption>('updated')
+  const [decklistDeck, setDecklistDeck] = useState<Deck | null>(null)
   const [loggingDeckId, setLoggingDeckId] = useState<number | null>(null)
 
   const totalGames = useMemo(() => (stats ? stats.totalWins + stats.totalLosses : 0), [stats])
@@ -443,6 +445,7 @@ function App() {
   }, [loggingDeckId])
 
   function goToView(view: AppView) {
+    setDecklistDeck(null)
     setActionError('')
     setAuthError('')
 
@@ -540,6 +543,7 @@ function App() {
   }
 
   function signOut() {
+    setDecklistDeck(null)
     localStorage.removeItem('mtgToken')
     localStorage.removeItem('mtgUsername')
     setToken(null)
@@ -1017,6 +1021,7 @@ function App() {
                         >
                           {isUpdatingRecord ? 'Logging...' : 'Log Game'}
                         </button>
+                        <button className="button-secondary" onClick={() => setDecklistDeck(deck)}>Decklist</button>
                         <button className="button-text" onClick={() => startEditing(deck)}>
                           Edit
                         </button>
@@ -1481,7 +1486,9 @@ function App() {
 
       {currentView === 'home' && renderHomeView()}
       {currentView === 'login' && renderAuthView()}
-      {currentView === 'decks' && renderDeckListView()}
+      {currentView === 'decks' && (decklistDeck && token
+        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} token={token} onClose={() => setDecklistDeck(null)} />
+        : renderDeckListView())}
       {currentView === 'deck-form' && renderDeckFormView()}
       {currentView === 'stats' && renderStatsView()}
     </main>
