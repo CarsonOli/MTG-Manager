@@ -10,3 +10,11 @@ frontend/dist/
 frontend/.env
 frontend/.env.local
 backend/MtgManager/MtgManager/appsettings.Development.json
+
+# Local IDE state, build output and environment overrides
+.vs/
+*.user
+.env
+.env.*
+!.env.example
+appsettings.*.local.json
