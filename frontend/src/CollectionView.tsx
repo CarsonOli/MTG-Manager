@@ -3,7 +3,7 @@ import { apiRequest } from './api'
 import { buildInventory, groupInventory, type CollectionDeck, type Grouping, type Ordering } from './collection'
 import { cardNameKey, getCollectionMetadata, type CollectionMetadata } from './scryfall'
 
-export function CollectionView({ token }: { token: string }) {
+export function CollectionView() {
   const [decks, setDecks] = useState<CollectionDeck[] | null>(null)
   const [metadata, setMetadata] = useState(new Map<string, CollectionMetadata | null>())
   const [grouping, setGrouping] = useState<Grouping>('deck')
@@ -20,7 +20,7 @@ export function CollectionView({ token }: { token: string }) {
     async function load() {
       setError('')
       try {
-        const result = await apiRequest<CollectionDeck[]>('/api/collection', token, { signal })
+        const result = await apiRequest<CollectionDeck[]>('/api/collection', { signal })
         if (signal.aborted) return
         setDecks(result)
         setLoadingDetails(true)
@@ -35,7 +35,7 @@ export function CollectionView({ token }: { token: string }) {
     }
     void load()
     return () => controller.abort()
-  }, [token, attempt])
+  }, [attempt])
 
   const cards = useMemo(() => buildInventory(decks ?? [], metadata), [decks, metadata])
   const searchKey = cardNameKey(query)

@@ -1,0 +1,25 @@
+name: Repository hygiene
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check tracked files for local configuration and credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=$(git ls-files | grep -Ei '(^|/)(bin/|obj/|\.vs/|\.env($|\.)|appsettings\.Development\.json$)' | grep -vE '(^|/)\.env\.example$' || true)
+          if [[ -n "$paths" ]]; then
+            echo "Local configuration or build output is tracked. Remove it from the index."
+            exit 1
+          fi
+          # Report paths only. Avoid echoing possible credentials in the Actions log.
+          if git grep -IilE '(sk-(proj-|svcacct-)?[[:alnum:]_-]{30,}|sb_secret_[[:alnum:]_-]{20,}|postgres(ql)?://[^/[:space:]]+:[^/@[:space:]]+@|Password=[^;[:space:]<>$]{5,})' -- ':!.github/workflows/repository-hygiene.yml'; then
+            echo "Possible committed credential. Review the flagged file and rotate any exposed value."
+            exit 1
+          fi

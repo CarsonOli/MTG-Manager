@@ -7,8 +7,8 @@ type ReadCard = { name: string; uncertain: boolean }
 type ReviewCard = ReadCard & { include: boolean }
 
 // The provider returns physical slots. Group quantities only after the player checks the photo.
-export function PhotoImport({ path, token, onAdd, onCancel }: {
-  path: string; token: string; onAdd: (names: string[]) => void; onCancel: () => void
+export function PhotoImport({ path, onAdd, onCancel }: {
+  path: string; onAdd: (names: string[]) => void; onCancel: () => void
 }) {
   const [method, setMethod] = useState<'openai' | 'device'>('openai')
   const [columnCount, setColumnCount] = useState(4)
@@ -62,7 +62,7 @@ export function PhotoImport({ path, token, onAdd, onCancel }: {
       } else {
         const form = new FormData()
         form.append('image', file)
-        result = await apiRequest<{ columns: ReadCard[][] }>(path + '/scan', token, {
+        result = await apiRequest<{ columns: ReadCard[][] }>(path + '/scan', {
           method: 'POST', body: form, signal: controller.signal,
         })
         catalog = await getCatalog().catch(() => null)

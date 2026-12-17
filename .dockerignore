@@ -8,3 +8,10 @@ frontend/.env
 frontend/.env.*
 README.md
 AGENTS.md
+
+**/.vs
+**/*.user
+**/.env
+**/.env.*
+**/appsettings.Development.json
+**/appsettings.*.local.json
