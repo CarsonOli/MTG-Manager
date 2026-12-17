@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiRequest } from './api'
 import { buildInventory, groupInventory, type CollectionDeck, type Grouping, type Ordering } from './collection'
-import { getCollectionMetadata, type CollectionMetadata } from './scryfall'
+import { cardNameKey, getCollectionMetadata, type CollectionMetadata } from './scryfall'
 
 export function CollectionView({ token }: { token: string }) {
   const [decks, setDecks] = useState<CollectionDeck[] | null>(null)
@@ -9,6 +9,7 @@ export function CollectionView({ token }: { token: string }) {
   const [grouping, setGrouping] = useState<Grouping>('deck')
   const [layout, setLayout] = useState<'grid' | 'list'>('grid')
   const [ordering, setOrdering] = useState<Ordering>('name')
+  const [query, setQuery] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
   const [loadingDetails, setLoadingDetails] = useState(false)
@@ -37,7 +38,11 @@ export function CollectionView({ token }: { token: string }) {
   }, [token, attempt])
 
   const cards = useMemo(() => buildInventory(decks ?? [], metadata), [decks, metadata])
-  const groups = useMemo(() => groupInventory(cards, decks ?? [], grouping, ordering), [cards, decks, grouping, ordering])
+  const searchKey = cardNameKey(query)
+  // Search the combined inventory so each match keeps all its deck locations and quantities.
+  const matches = useMemo(() => searchKey ? cards.filter(card => cardNameKey(card.name).includes(searchKey)) : cards,
+    [cards, searchKey])
+  const groups = useMemo(() => groupInventory(matches, decks ?? [], grouping, ordering), [matches, decks, grouping, ordering])
   const quantity = cards.reduce((sum, card) => sum + card.quantity, 0)
   return <section className="panel collection-view" aria-labelledby="collection-heading">
     <header className="collection-header">
@@ -45,6 +50,8 @@ export function CollectionView({ token }: { token: string }) {
         {decks && <p>{quantity.toLocaleString()} copies · {cards.length.toLocaleString()} distinct cards</p>}
       </div>
       <div className="collection-controls">
+        <label>Search cards<input type="search" placeholder="Card name" value={query}
+          onChange={e => setQuery(e.target.value)} /></label>
         <label>Group by<select value={grouping} onChange={e => setGrouping(e.target.value as Grouping)}>
           <option value="deck">Commander deck</option><option value="identity">Color identity</option>
         </select></label>
@@ -62,11 +69,14 @@ export function CollectionView({ token }: { token: string }) {
     {error && <div role="alert" className="collection-error"><span>{error}</span>
       <button className="button-secondary" onClick={() => setAttempt(n => n + 1)}>Retry</button></div>}
     {decks && !cards.length && <p>Your collection is empty. Save a decklist to see its cards here.</p>}
+    {decks && cards.length > 0 && searchKey && <p role="status">
+      {matches.length ? `${matches.length} matching ${matches.length === 1 ? 'card' : 'cards'}` : `No cards match “${query.trim()}”.`}
+    </p>}
     {groups.map(group => <section className="collection-group" key={group.key}>
       <header><h3>{group.title}</h3><span>{group.quantity} {group.quantity === 1 ? 'copy' : 'copies'}</span></header>
       {group.subtitle && <p className="collection-commander">Commander · {group.subtitle}</p>}
       <div className={layout === 'grid' ? 'collection-grid' : 'collection-list'}>
-        {group.entries.map(({ card, quantity: copies, commander }) => <details className="collection-card" key={card.name}>
+        {group.entries.map(({ card, quantity: copies, commander }) => <details className="collection-card" key={card.name} open={Boolean(searchKey)}>
           <summary>
             {layout === 'grid' && (card.metadata?.image ? <img loading="lazy" decoding="async" alt="" src={card.metadata.image} /> :
               <div className="collection-no-image" aria-hidden="true">{card.name}</div>)}
