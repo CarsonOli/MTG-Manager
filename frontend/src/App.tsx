@@ -264,8 +264,8 @@ function getCommanderDisplayColorIdentityCode(card: CommanderCard, colorIdentiti
 }
 
 function App() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('mtgToken'))
-  const [username, setUsername] = useState<string>(() => localStorage.getItem('mtgUsername') ?? '')
+  const [username, setUsername] = useState('')
+  const [sessionNotice, setSessionNotice] = useState('')
   const [authMode, setAuthMode] = useState<AuthMode>('login')
   const [currentView, setCurrentView] = useState<AppView>('home')
   const [postLoginView, setPostLoginView] = useState<ProtectedView | null>(null)
@@ -314,7 +314,7 @@ function App() {
     setPublicStatsError('')
 
     try {
-      const statsResponse = await apiRequest<PublicDeckStats>('/api/stats/public', null)
+      const statsResponse = await apiRequest<PublicDeckStats>('/api/stats/public')
       setPublicStats(statsResponse)
     } catch (error) {
       setPublicStatsError(error instanceof Error ? error.message : 'Unable to load public stats.')
@@ -324,12 +324,12 @@ function App() {
   }
 
   // Loads all private dashboard data so protected views have current information.
-  async function loadDashboardData(activeToken: string) {
+  async function loadDashboardData() {
     const [decksResponse, statsResponse, colorsResponse, archetypesResponse] = await Promise.all([
-      apiRequest<Deck[]>('/api/decks', activeToken),
-      apiRequest<DeckStats>('/api/stats/decks', activeToken),
-      apiRequest<LookupItem[]>('/api/lookups/color-identities', activeToken),
-      apiRequest<LookupItem[]>('/api/lookups/archetypes', activeToken),
+      apiRequest<Deck[]>('/api/decks'),
+      apiRequest<DeckStats>('/api/stats/decks'),
+      apiRequest<LookupItem[]>('/api/lookups/color-identities'),
+      apiRequest<LookupItem[]>('/api/lookups/archetypes'),
     ])
 
     setDecks(decksResponse)
@@ -344,18 +344,34 @@ function App() {
   }
 
   useEffect(() => {
+    // Drop credentials saved by older clients and restore only a server-confirmed session.
+    localStorage.removeItem('mtgToken')
+    localStorage.removeItem('mtgUsername')
+    const controller = new AbortController()
+    apiRequest<Pick<AuthResponse, 'username'>>('/api/auth/me', { signal: controller.signal })
+      .then(account => { if (!controller.signal.aborted) setUsername(account.username) })
+      .catch(() => { /* Public views also work without a session. */ })
+    const expired = () => window.location.reload()
+    window.addEventListener('mtg-session-expired', expired)
+    return () => {
+      controller.abort()
+      window.removeEventListener('mtg-session-expired', expired)
+    }
+  }, [])
+
+  useEffect(() => {
     loadPublicStats()
   }, [])
 
   useEffect(() => {
-    if (!token) {
+    if (!username) {
       return
     }
 
-    loadDashboardData(token).catch((error: Error) => {
+    loadDashboardData().catch((error: Error) => {
       setActionError(error.message)
     })
-  }, [token])
+  }, [username])
 
   useEffect(() => {
     const topCommanderNames = publicStats?.topCommanders.map((item) => item.commander) ?? []
@@ -454,7 +470,7 @@ function App() {
       setPostLoginView(null)
     }
 
-    if (isProtectedView(view) && !token) {
+    if (isProtectedView(view) && !username) {
       setPostLoginView(view)
       setAuthMode('login')
       setCurrentView('login')
@@ -525,15 +541,19 @@ function App() {
           }
 
     try {
-      const authResponse = await apiRequest<AuthResponse>(endpoint, null, {
+      const authResponse = await apiRequest<AuthResponse>(endpoint, {
         method: 'POST',
         body: JSON.stringify(payload),
       })
 
-      localStorage.setItem('mtgToken', authResponse.token)
-      localStorage.setItem('mtgUsername', authResponse.username)
-      setToken(authResponse.token)
+      // Confirm the browser accepted the cookie before showing private views.
+      try {
+        await apiRequest('/api/auth/me')
+      } catch {
+        throw new Error('Your session could not be confirmed. Allow cookies for this site and try signing in again.')
+      }
       setUsername(authResponse.username)
+      setSessionNotice('')
       setCurrentView(postLoginView ?? 'decks')
       setPostLoginView(null)
     } catch (error) {
@@ -543,26 +563,13 @@ function App() {
     }
   }
 
-  function signOut() {
-    setDecklistDeck(null)
-    localStorage.removeItem('mtgToken')
-    localStorage.removeItem('mtgUsername')
-    setToken(null)
-    setUsername('')
-    setDecks([])
-    setStats(null)
-    setEditingDeckId(null)
-    setRecordUpdatingDeckId(null)
-    setLoggingDeckId(null)
-    setDeckSearch('')
-    setBracketFilter('')
-    setColorFilter('')
-    setArchetypeFilter('')
-    setDeckSort('updated')
-    setFormState(initialFormState)
-    clearCommanderPicker()
-    setCurrentView('home')
-    setPostLoginView(null)
+  async function signOut() {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' })
+      window.location.reload()
+    } catch {
+      setSessionNotice('Sign-out could not be confirmed. Check your connection and try again.')
+    }
   }
 
   function startEditing(deck: Deck) {
@@ -592,7 +599,7 @@ function App() {
 
   async function handleDeckSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!token) {
+    if (!username) {
       goToView('login')
       return
     }
@@ -623,18 +630,18 @@ function App() {
 
     try {
       if (editingDeckId) {
-        await apiRequest<Deck>(`/api/decks/${editingDeckId}`, token, {
+        await apiRequest<Deck>(`/api/decks/${editingDeckId}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
         })
       } else {
-        await apiRequest<Deck>('/api/decks', token, {
+        await apiRequest<Deck>('/api/decks', {
           method: 'POST',
           body: JSON.stringify(payload),
         })
       }
 
-      await Promise.all([loadDashboardData(token), loadPublicStats()])
+      await Promise.all([loadDashboardData(), loadPublicStats()])
       resetDeckForm()
       setCurrentView('decks')
     } catch (error) {
@@ -644,7 +651,7 @@ function App() {
 
   // Updates only the visible match record while preserving the deck's saved details.
   async function updateDeckRecord(deck: Deck, nextWins: number, nextLosses: number) {
-    if (!token) {
+    if (!username) {
       goToView('login')
       return false
     }
@@ -671,11 +678,11 @@ function App() {
     setRecordUpdatingDeckId(deck.deckId)
 
     try {
-      await apiRequest<Deck>(`/api/decks/${deck.deckId}`, token, {
+      await apiRequest<Deck>(`/api/decks/${deck.deckId}`, {
         method: 'PUT',
         body: JSON.stringify(payload),
       })
-      await Promise.all([loadDashboardData(token), loadPublicStats()])
+      await Promise.all([loadDashboardData(), loadPublicStats()])
       return true
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Unable to update the deck record.')
@@ -697,14 +704,14 @@ function App() {
   }
 
   async function deleteDeck(deckId: number) {
-    if (!token || !confirm('Delete this deck?')) {
+    if (!username || !confirm('Delete this deck?')) {
       return
     }
 
     setActionError('')
     try {
-      await apiRequest<void>(`/api/decks/${deckId}`, token, { method: 'DELETE' })
-      await Promise.all([loadDashboardData(token), loadPublicStats()])
+      await apiRequest<void>(`/api/decks/${deckId}`, { method: 'DELETE' })
+      await Promise.all([loadDashboardData(), loadPublicStats()])
       if (editingDeckId === deckId) {
         resetDeckForm()
       }
@@ -1438,7 +1445,7 @@ function App() {
           <div>
             <span className="eyebrow">My Deck Manager</span>
             <h1>Deck Dashboard</h1>
-            <p>{token ? `Welcome back, ${username}.` : 'Public stats are open to everyone.'}</p>
+            <p>{username ? `Welcome back, ${username}.` : 'Public stats are open to everyone.'}</p>
           </div>
         </div>
 
@@ -1471,7 +1478,7 @@ function App() {
           >
             Stats
           </button>
-          {token ? (
+          {username ? (
             <button className="button-secondary" onClick={signOut}>
               Sign Out
             </button>
@@ -1485,6 +1492,7 @@ function App() {
           )}
         </nav>
       </header>
+      {sessionNotice && <p role="alert">{sessionNotice}</p>}
 
       {actionError && (
         <p className="error-text dashboard-error" role="alert">
@@ -1494,11 +1502,11 @@ function App() {
 
       {currentView === 'home' && renderHomeView()}
       {currentView === 'login' && renderAuthView()}
-      {currentView === 'decks' && (decklistDeck && token
-        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} token={token} onClose={() => setDecklistDeck(null)} />
+      {currentView === 'decks' && (decklistDeck && username
+        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} onClose={() => setDecklistDeck(null)} />
         : renderDeckListView())}
       {currentView === 'deck-form' && renderDeckFormView()}
-      {currentView === 'collection' && token && <CollectionView key={token} token={token} />}
+      {currentView === 'collection' && username && <CollectionView key={username} />}
       {currentView === 'stats' && renderStatsView()}
     </main>
   )

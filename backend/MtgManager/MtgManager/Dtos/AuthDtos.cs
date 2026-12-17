@@ -30,7 +30,7 @@ public class LoginRequest
 
 public class AuthResponse
 {
-    public string Token { get; set; } = string.Empty;
+    public string? Token { get; set; }
     public long UserId { get; set; }
     public string Username { get; set; } = string.Empty;
     public string UserRole { get; set; } = string.Empty;

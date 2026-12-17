@@ -5,7 +5,7 @@ import { PhotoImport } from './PhotoImport'
 import type { Deck } from './types'
 
 // Metadata and game logging use the original deck endpoints. Card changes have a separate revision.
-export function DecklistEditor({ deck, token, onClose }: { deck: Deck; token: string; onClose: () => void }) {
+export function DecklistEditor({ deck, onClose }: { deck: Deck; onClose: () => void }) {
   const path = `/api/decks/${deck.deckId}/decklist`
   const [saved, setSaved] = useState<Decklist | null>(null)
   const [text, setText] = useState('')
@@ -16,11 +16,11 @@ export function DecklistEditor({ deck, token, onClose }: { deck: Deck; token: st
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    apiRequest<Decklist>(path, token, { signal: controller.signal })
+    apiRequest<Decklist>(path, { signal: controller.signal })
       .then(list => { if (!controller.signal.aborted) { setSaved(list); setText(formatDecklist(list.cards)) } })
       .catch(err => { if (!controller.signal.aborted) setError(err.message) })
     return () => controller.abort()
-  }, [path, token, attempt])
+  }, [path, attempt])
 
   let cards: Decklist['cards'] = []
   let invalid = ''
@@ -32,7 +32,7 @@ export function DecklistEditor({ deck, token, onClose }: { deck: Deck; token: st
     setError('')
     setStatus('')
     try {
-      const updated = await apiRequest<Decklist>(path, token, { method: 'PUT',
+      const updated = await apiRequest<Decklist>(path, { method: 'PUT',
         body: JSON.stringify({ revision: saved.revision, cards }) })
       setSaved(updated)
       setText(formatDecklist(updated.cards))
@@ -67,7 +67,7 @@ export function DecklistEditor({ deck, token, onClose }: { deck: Deck; token: st
         {!importing && <button className="button-secondary" disabled={saving} onClick={() => setImporting(true)}>Import photo</button>}
         <button className="button-text" disabled={!cards.length || !!invalid} onClick={copy}>Copy decklist</button>
       </div>
-      {importing && <PhotoImport path={path} token={token} onCancel={() => setImporting(false)} onAdd={names => {
+      {importing && <PhotoImport path={path} onCancel={() => setImporting(false)} onAdd={names => {
         setText(old => [old.trimEnd(), ...names.map(name => '1 ' + name)].filter(Boolean).join('\n'))
         setStatus(`Added ${names.length} cards to your draft. Save when ready.`)
         setImporting(false)

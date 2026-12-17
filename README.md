@@ -6,7 +6,7 @@ Magic: The Gathering Commander deck tracker with React + Vite frontend and ASP.N
 
 ### Backend
 
-1. Set these values in `backend/MtgManager/MtgManager/appsettings.json` or user secrets/environment variables:
+1. Set these values as local environment variables or .NET user secrets:
 `ConnectionStrings:DefaultConnection`, `Jwt:Secret`, `Jwt:Issuer`, `Jwt:Audience`.
 2. Run:
 
@@ -46,29 +46,28 @@ Set these environment variables in Render:
 - `Jwt__Secret=<long-random-secret-32+-chars>`
 - `Jwt__Issuer=MtgManagerApi`
 - `Jwt__Audience=MtgManagerClient`
-- `Cors__AllowedOrigins__0=<your-vercel-frontend-url>`
+- `Cors__AllowedOrigins__0=https://mtg-manager-frontend.onrender.com`
 
 Why you saw `Couldn't find a package.json file in "/opt/render/project/src"`:
 Render was trying to run a Node build at repo root. Your backend is .NET, so it must use the .NET runtime and backend root directory above.
 
-### Vercel (Frontend)
+### Render static site (Frontend)
 
-When creating the Vercel project:
+Use the existing Render static site with these settings:
 
-- Framework Preset: `Vite`
 - Root Directory: `frontend`
 - Build Command: `npm run build`
 - Output Directory: `dist`
 
-Set this environment variable in Vercel:
+Set this environment variable on the static site:
 
 - `VITE_API_BASE_URL=<your-render-backend-url>`
 
-`frontend/vercel.json` includes an SPA rewrite so deep links resolve to `index.html`.
+The frontend sends credentialed requests to the exact backend URL. Set the API origin allowlist to the frontend HTTPS origin without a trailing slash. Browser sessions use a partitioned HttpOnly cookie and expire after one hour.
 
 ## Database Notes
 
-- Use `schema (2).sql` to create tables and view.
+- For new Supabase installs, apply the migrations in filename order. Existing installs apply only pending migrations.
 - Use `seed.sql` to seed lookup records.
 - Supabase GitHub integration can use the `supabase/` directory at the repository root.
 - When Supabase asks for the relative path to the directory containing your `supabase/` folder, enter `.`.
@@ -82,6 +81,13 @@ For an existing installation, apply only the new Supabase migration `supabase/mi
 
 For a scan without an API key, choose **On-device text scan**, enter the number of evenly spaced columns in the photo, and tap **Scan on this device**. The browser downloads the English OCR engine and Scryfall name catalog, then reads the image locally. Check each column for missed titles and remove any extra readings before saving.
 
-To enable **OpenAI vision**, set `OpenAI__ApiKey` in the **backend** environment (or `OpenAI:ApiKey` in .NET user secrets). The default vision model is `gpt-5.4-mini`. Override it with `OpenAI__Model` using a Responses API model that supports original-detail images and structured output. Scans use billed API requests, with a per-user limit of 30 requests per hour per running backend instance. Manual decklists work without a provider key.
+To enable **OpenAI vision**, set `OpenAI__ApiKey` in the **backend** environment (or `OpenAI:ApiKey` in .NET user secrets). The default vision model is `gpt-6.1-terra`. Override it with `OpenAI__Model` using a Responses API model that supports original-detail images and structured output. Scans use billed API requests, with a per-user limit of 30 requests per hour per running backend instance. Manual decklists work without a provider key.
 
 Use HTTPS or localhost for the in-page camera. Upload accepts JPEG, PNG and WebP up to 12 MB. Tap **Scan photo with OpenAI** to send the image. The app sends the photo with response storage disabled and does not keep a copy in its database. Review the titles and per-column counts, then add the reviewed cards to the draft. Scryfall checks detected names against its English catalog; unreadable or unrecognized titles can be corrected manually. Repeat with another photo or paste missing cards, then save. Repeated names combine into quantities. A revision check prevents stale saves from overwriting a newer list.
+
+## Security rollout
+
+1. In the Supabase SQL Editor, apply `supabase/migrations/20261217000000_secure_access.sql` after the decklists migration. This requires the database owner. The existing backend connects as the owner. If you use a dedicated role instead, confirm its private schema privileges and owner access policies first.
+2. Set `Jwt__Secret` to at least 32 random bytes on the Render API, update `ConnectionStrings__DefaultConnection` with the rotated password, and set `Cors__AllowedOrigins__0` to the exact Render frontend origin. Remove stale origins. Keep `OpenAI__ApiKey` on the API.
+3. Set `OpenAI__DailyScanLimit` on the API if desired. The default is 60 paid scan requests per UTC day across all users and instances. Zero pauses AI scanning. Each user is also limited to 30 attempts per hour per API instance. Sign-in and registration are limited to 20 and 5 attempts per ten minutes per connection address per API instance.
+4. Deploy the backend first, then rebuild the static frontend. Sign in again, reload, open Collection, and sign out. Rotating the signing secret invalidates existing tokens.

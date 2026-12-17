@@ -1,6 +1,8 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using MtgManager.Dtos;
+using MtgManager.Data;
+using Npgsql;
 
 namespace MtgManager.Services;
 
@@ -10,7 +12,7 @@ public sealed class ScanException(int status, string message) : Exception(messag
 }
 
 // Transcribes visible title strips; only the reviewed decklist is persisted by the app.
-public class CardScanService(HttpClient client, IConfiguration config)
+public class CardScanService(HttpClient client, IConfiguration config, DbConnectionFactory db)
 {
     public const int MaxBytes = 12 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -49,6 +51,7 @@ public class CardScanService(HttpClient client, IConfiguration config)
             max_output_tokens = 10000,
             text = new { format = new { type = "json_schema", name = "deck_scan", strict = true, schema = Schema } }
         });
+        await ReserveScanAsync(ct);
         using var response = await client.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
             throw new ScanException(502, "Recognition failed. Check the server's API key, model access and usage limits, or try again later.");
@@ -80,6 +83,24 @@ public class CardScanService(HttpClient client, IConfiguration config)
             }
         }
         throw new ScanException(502, "The scan was incomplete. Try photographing fewer cards at once.");
+    }
+
+    // Reserve before sending. A provider timeout may still be billed, so reservations are final.
+    private async Task ReserveScanAsync(CancellationToken ct)
+    {
+        var limit = config.GetValue("OpenAI:DailyScanLimit", 60);
+        const string sql = """
+            INSERT INTO mtg_private.scan_budget AS budget (day, requests)
+            SELECT (now() AT TIME ZONE 'UTC')::date, 1 WHERE @limit > 0
+            ON CONFLICT (day) DO UPDATE SET requests = budget.requests + 1
+            WHERE budget.requests < @limit RETURNING requests
+            """;
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("limit", limit);
+        if (await command.ExecuteScalarAsync(ct) is null)
+            throw new ScanException(429, "The shared daily AI scan limit has been reached. Use on-device scanning or try again tomorrow (UTC).");
     }
 
     // Use the file signature because phone uploads can omit or mislabel their MIME type.

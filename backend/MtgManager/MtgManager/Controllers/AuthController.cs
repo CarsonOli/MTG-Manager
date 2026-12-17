@@ -2,6 +2,7 @@ using System.Security.Claims;
 using BCrypt.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using MtgManager.Data;
 using MtgManager.Dtos;
 using MtgManager.Services;
@@ -22,7 +23,7 @@ public class AuthController : ControllerBase
         this.jwtTokenService = jwtTokenService;
     }
 
-    [HttpPost("register")]
+    [HttpPost("register"), EnableRateLimiting("registration"), RequestSizeLimit(16384)]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest request)
     {
         await using var connection = connectionFactory.CreateConnection();
@@ -68,7 +69,7 @@ public class AuthController : ControllerBase
         var username = reader.GetString(1);
         var userRole = reader.GetString(2);
 
-        var token = jwtTokenService.CreateToken(userId, username, userRole);
+        var token = IssueSession(userId, username, userRole);
         return Ok(new AuthResponse
         {
             Token = token,
@@ -78,7 +79,7 @@ public class AuthController : ControllerBase
         });
     }
 
-    [HttpPost("login")]
+    [HttpPost("login"), EnableRateLimiting("login"), RequestSizeLimit(16384)]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest request)
     {
         await using var connection = connectionFactory.CreateConnection();
@@ -110,7 +111,7 @@ public class AuthController : ControllerBase
             return Unauthorized("Invalid credentials.");
         }
 
-        var token = jwtTokenService.CreateToken(userId, username, userRole);
+        var token = IssueSession(userId, username, userRole);
         return Ok(new AuthResponse
         {
             Token = token,
@@ -118,6 +119,27 @@ public class AuthController : ControllerBase
             Username = username,
             UserRole = userRole
         });
+    }
+
+    // Keep bearer support for existing API clients. Browser mode returns only account metadata.
+    private string? IssueSession(long userId, string username, string role)
+    {
+        var token = jwtTokenService.CreateToken(userId, username, role);
+        if (!BrowserSession.Requested(Request)) return token;
+        var env = HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>();
+        Response.Cookies.Append(BrowserSession.Name(env), token, BrowserSession.Options(env));
+        return null;
+    }
+
+    [HttpPost("logout")]
+    public IActionResult Logout([FromServices] IWebHostEnvironment env)
+    {
+        if (!BrowserSession.Requested(Request)) return BadRequest();
+        var options = BrowserSession.Options(env);
+        options.MaxAge = TimeSpan.Zero;
+        options.Expires = DateTimeOffset.UnixEpoch;
+        Response.Cookies.Append(BrowserSession.Name(env), "", options);
+        return NoContent();
     }
 
     [Authorize]
