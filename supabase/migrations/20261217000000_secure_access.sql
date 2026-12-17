@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS mtg_private.scan_budget (
     day date PRIMARY KEY,
     requests integer NOT NULL CHECK (requests > 0)
 );
+ALTER TABLE mtg_private.scan_budget ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON mtg_private.scan_budget FROM PUBLIC, anon, authenticated;
 
 COMMIT;
