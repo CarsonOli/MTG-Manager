@@ -113,7 +113,7 @@ export function PhotoImport({ path, token, onAdd, onCancel }: {
         <small>Use evenly spaced columns with clear, upright English titles. Your photo stays on this device.</small>
       </label>}
     </fieldset>}
-    {file && !columns.length && <button className="button-primary" onClick={scan} disabled={busy || camera}>
+    {file && !columns.length && <button className="button-primary" onClick={scan} aria-busy={busy} disabled={busy || camera}>
       {busy ? 'Reading card titles…' : method === 'device' ? 'Scan on this device' : 'Scan photo with OpenAI'}</button>}
     {columns.length > 0 && <button className="button-secondary" onClick={() => {
       if (window.confirm('Discard this scan review and scan the same photo again?')) {

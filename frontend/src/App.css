@@ -1327,6 +1327,25 @@ textarea:focus {
 .scan-actions, .scan-upload { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .photo-import { border-top: 1px solid var(--color-border); padding-top: var(--space-4); }
 .photo-import > button, .scan-camera > button { justify-self: start; }
+.photo-import button[aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-inline-end: var(--space-2);
+  vertical-align: -0.1em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .photo-import button[aria-busy="true"]::before {
+    animation: scan-spin 800ms linear infinite;
+  }
+}
+@keyframes scan-spin {
+  to { transform: rotate(1turn); }
+}
 .scan-preview, .scan-camera video { max-width: 100%; max-height: 24rem; border-radius: var(--radius-md); }
 .scan-preview { cursor: zoom-in; }
 .scan-upload input { max-width: 100%; }
