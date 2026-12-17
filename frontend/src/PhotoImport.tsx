@@ -90,7 +90,7 @@ export function PhotoImport({ path, token, onAdd, onCancel }: {
   const included = columns.flat().filter(card => card.include)
   return <section className="photo-import" aria-label="Import cards from a photo">
     <h3>Import from a photo</h3>
-    <p>Keep each title visible. Overlapping cards in columns works well.</p>
+    <p>Overlap cards in even columns with the full names visible. Fill the frame and angle the light away from shiny sleeves.</p>
     <div className="scan-actions">
       <button className="button-secondary" disabled={busy} onClick={() => setCamera(true)}>Take photo</button>
       <label className="scan-upload">Upload photo
