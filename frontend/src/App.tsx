@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import './App.css'
+import { CollectionView } from './CollectionView'
 import { DecklistEditor } from './DecklistEditor'
 import { apiRequest } from './api'
 import {
@@ -20,8 +21,8 @@ import type {
 } from './types'
 
 type AuthMode = 'login' | 'register'
-type AppView = 'home' | 'login' | 'decks' | 'deck-form' | 'stats'
-type ProtectedView = 'decks' | 'deck-form' | 'stats'
+type AppView = 'home' | 'login' | 'decks' | 'deck-form' | 'collection' | 'stats'
+type ProtectedView = 'decks' | 'deck-form' | 'collection' | 'stats'
 type DeckSortOption = 'updated' | 'name' | 'win-rate' | 'games'
 
 type FormState = {
@@ -72,7 +73,7 @@ const mtgColorAccents: Record<string, string> = {
 }
 
 function isProtectedView(view: AppView): view is ProtectedView {
-  return view === 'decks' || view === 'deck-form' || view === 'stats'
+  return view === 'decks' || view === 'deck-form' || view === 'collection' || view === 'stats'
 }
 
 // Keeps chart math in one place so each visual handles empty data consistently.
@@ -1374,7 +1375,7 @@ function App() {
         <h2 id="auth-heading">{authMode === 'login' ? 'Login to continue' : 'Create your account'}</h2>
         <p>
           {postLoginView
-            ? 'Please login before opening your decks, deck submission form, or personal stats.'
+            ? 'Sign in to open your decks, collection, or stats.'
             : 'Sign in to manage your decks, records, and private collection trends.'}
         </p>
 
@@ -1457,6 +1458,13 @@ function App() {
             Decks
           </button>
           <button
+            className={`nav-button ${currentView === 'collection' ? 'is-active' : ''}`}
+            aria-current={currentView === 'collection' ? 'page' : undefined}
+            onClick={() => goToView('collection')}
+          >
+            Collection
+          </button>
+          <button
             className={`nav-button ${currentView === 'stats' ? 'is-active' : ''}`}
             aria-current={currentView === 'stats' ? 'page' : undefined}
             onClick={() => goToView('stats')}
@@ -1490,6 +1498,7 @@ function App() {
         ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} token={token} onClose={() => setDecklistDeck(null)} />
         : renderDeckListView())}
       {currentView === 'deck-form' && renderDeckFormView()}
+      {currentView === 'collection' && token && <CollectionView key={token} token={token} />}
       {currentView === 'stats' && renderStatsView()}
     </main>
   )

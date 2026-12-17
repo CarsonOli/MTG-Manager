@@ -12,6 +12,7 @@ type ScryfallImageUris = {
 }
 
 type ScryfallCardFace = {
+  name: string
   oracle_text?: string
   image_uris?: ScryfallImageUris
 }
@@ -153,4 +154,52 @@ export async function getCardNameCatalog(signal: AbortSignal) {
   const { data } = await response.json() as { data: string[] }
   nameCatalog = new Map(data.map(name => [name.toLowerCase(), name]))
   return nameCatalog
+}
+
+export type CollectionMetadata = {
+  name: string
+  identity: string
+  manaValue: number
+  image: string
+}
+
+export function cardNameKey(name: string) {
+  return name.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('’', "'")
+}
+
+// Cache public catalog data only. Ownership and quantities always come from the signed-in account.
+const collectionCatalog = new Map<string, CollectionMetadata | null>()
+
+export async function getCollectionMetadata(names: string[], signal: AbortSignal) {
+  const requested = new Map(names.map(name => [cardNameKey(name), name]))
+  const pending = [...requested].filter(([key]) => !collectionCatalog.has(key))
+  for (let i = 0; i < pending.length; i += 75) {
+    // Scryfall accepts 75 identifiers per request and asks clients to pace successive requests.
+    if (i) await new Promise(resolve => setTimeout(resolve, 120))
+    signal.throwIfAborted()
+    const batch = pending.slice(i, i + 75)
+    const response = await fetch(`${scryfallBaseUrl}/cards/collection`, {
+      method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifiers: batch.map(([, name]) => ({ name })) }),
+    })
+    if (!response.ok) throw new Error('Card details could not be loaded from Scryfall.')
+    type CatalogCard = ScryfallCard & {
+      cmc: number
+    }
+    const payload: { data: CatalogCard[]; not_found?: { name: string }[] } = await response.json()
+    const matches = new Map<string, CollectionMetadata>()
+    const faces = new Map<string, CollectionMetadata>()
+    for (const card of payload.data) {
+      const images = getCardImageUris(card)
+      const metadata = { name: card.name, identity: normalizeColorIdentityCode(card.color_identity.join('')),
+        manaValue: card.cmc, image: images?.normal ?? images?.small ?? '' }
+      matches.set(cardNameKey(card.name), metadata)
+      for (const face of card.card_faces ?? []) faces.set(cardNameKey(face.name), metadata)
+    }
+    const missing = new Set(payload.not_found?.map(item => cardNameKey(item.name)) ?? [])
+    for (const [key] of batch) {
+      collectionCatalog.set(key, missing.has(key) ? null : matches.get(key) ?? faces.get(key) ?? null)
+    }
+  }
+  return new Map([...requested.keys()].map(key => [key, collectionCatalog.get(key) ?? null]))
 }

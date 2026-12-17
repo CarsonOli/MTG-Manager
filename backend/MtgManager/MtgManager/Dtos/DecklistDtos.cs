@@ -23,3 +23,5 @@ public record ScanResult(List<List<ScannedCard>> Columns)
     public string? Model { get; init; }
     public ScanUsage? Usage { get; init; }
 }
+
+public record CollectionDeck(long DeckId, string DeckName, string Commander, List<DecklistCard> Cards);
