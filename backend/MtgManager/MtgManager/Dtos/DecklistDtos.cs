@@ -17,4 +17,9 @@ public class DecklistDto
 
 // Each inner list is one column, in physical photo order. Blank names are unreadable slots.
 public record ScannedCard(string Name, bool Uncertain);
-public record ScanResult(List<List<ScannedCard>> Columns);
+public record ScanUsage(int InputTokens, int OutputTokens);
+public record ScanResult(List<List<ScannedCard>> Columns)
+{
+    public string? Model { get; init; }
+    public ScanUsage? Usage { get; init; }
+}
