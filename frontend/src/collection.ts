@@ -23,13 +23,13 @@ export function buildInventory(decks: CollectionDeck[], metadata: Map<string, Co
       const key = cardNameKey(resolve(card.name))
       quantities.set(key, { name: card.name, quantity: (quantities.get(key)?.quantity ?? 0) + card.quantity })
     }
-    const commander = cardNameKey(resolve(deck.commander))
+    const commanders = deck.commander.split(' + ').map(name => cardNameKey(resolve(name)))
     for (const [key, item] of quantities) {
       const card: OwnedCard = inventory.get(key) ?? {
         name: resolve(item.name), metadata: metadata.get(cardNameKey(item.name)) ?? null, quantity: 0, locations: [],
       }
       card.quantity += item.quantity
-      card.locations.push({ deckId: deck.deckId, deckName: deck.deckName, quantity: item.quantity, commander: key === commander })
+      card.locations.push({ deckId: deck.deckId, deckName: deck.deckName, quantity: item.quantity, commander: commanders.includes(key) })
       inventory.set(key, card)
     }
   }

@@ -28,6 +28,9 @@ type DeckSortOption = 'updated' | 'name' | 'win-rate' | 'games'
 type FormState = {
   deckName: string
   commander: string
+  additionalCommandZoneCard: string
+  additionalCommandZoneRole: 'commander' | 'background'
+  companion: string
   bracket: number
   colorIdentityId: number
   archetypeId: number | null
@@ -52,6 +55,9 @@ type ChartStyle = CSSProperties & {
 const initialFormState: FormState = {
   deckName: '',
   commander: '',
+  additionalCommandZoneCard: '',
+  additionalCommandZoneRole: 'commander',
+  companion: '',
   bracket: 1,
   colorIdentityId: 0,
   archetypeId: null,
@@ -288,6 +294,8 @@ function App() {
   const [commanderSearchLoading, setCommanderSearchLoading] = useState(false)
   const [commanderSearchError, setCommanderSearchError] = useState('')
   const [selectedCommanderCard, setSelectedCommanderCard] = useState<CommanderCard | null>(null)
+  const [selectedAdditionalCommandZoneCard, setSelectedAdditionalCommandZoneCard] = useState<CommanderCard | null>(null)
+  const [activeCommanderPicker, setActiveCommanderPicker] = useState<'primary' | 'additional'>('primary')
   const [topCommanderCards, setTopCommanderCards] = useState<Record<string, CommanderCard | null>>({})
   const [recordUpdatingDeckId, setRecordUpdatingDeckId] = useState<number | null>(null)
   const [deckSearch, setDeckSearch] = useState('')
@@ -418,8 +426,9 @@ function App() {
   }, [publicStats, topCommanderKey])
 
   useEffect(() => {
-    const commanderQuery = formState.commander.trim()
-    const selectedName = selectedCommanderCard?.name ?? ''
+    const commanderQuery = (activeCommanderPicker === 'primary' ? formState.commander : formState.additionalCommandZoneCard).trim()
+    const selectedName = activeCommanderPicker === 'primary'
+      ? selectedCommanderCard?.name ?? '' : selectedAdditionalCommandZoneCard?.name ?? ''
 
     if (currentView !== 'deck-form' || commanderQuery.length < 2 || commanderQuery === selectedName) {
       return
@@ -448,7 +457,8 @@ function App() {
       window.clearTimeout(timeoutId)
       controller.abort()
     }
-  }, [currentView, formState.commander, selectedCommanderCard])
+  }, [currentView, formState.commander, formState.additionalCommandZoneCard,
+    selectedCommanderCard, selectedAdditionalCommandZoneCard, activeCommanderPicker])
 
   useEffect(() => {
     if (!loggingDeckId) {
@@ -504,10 +514,13 @@ function App() {
     setCommanderSearchError('')
     setCommanderSearchLoading(false)
     setSelectedCommanderCard(null)
+    setSelectedAdditionalCommandZoneCard(null)
+    setActiveCommanderPicker('primary')
   }
 
   // User edits clear the selected card so saves only use a deliberate Scryfall result.
   function handleCommanderInputChange(value: string) {
+    setActiveCommanderPicker('primary')
     setCommanderResults([])
     setCommanderSearchError('')
     setCommanderSearchLoading(false)
@@ -518,18 +531,32 @@ function App() {
     }
   }
 
-  function selectCommander(card: CommanderCard) {
-    const matchingColorIdentity = getCommanderColorIdentityLookup(card, colorIdentities)
+  function handleAdditionalCommandZoneInputChange(value: string) {
+    setActiveCommanderPicker('additional')
+    setFormState({ ...formState, additionalCommandZoneCard: value })
+    if (selectedAdditionalCommandZoneCard && selectedAdditionalCommandZoneCard.name !== value.trim()) {
+      setSelectedAdditionalCommandZoneCard(null)
+    }
+  }
 
-    setSelectedCommanderCard(card)
+  function selectCommander(card: CommanderCard) {
+    const otherCard = activeCommanderPicker === 'additional' ? selectedCommanderCard : selectedAdditionalCommandZoneCard
+    const combinedColors = ['W', 'U', 'B', 'R', 'G'].filter(color =>
+      card.colorIdentity.includes(color) || Boolean(otherCard?.colorIdentity.includes(color)))
+    const matchingColorIdentity = getCommanderColorIdentityLookup({ ...card, colorIdentity: combinedColors }, colorIdentities)
+
+    if (activeCommanderPicker === 'additional') {
+      setSelectedAdditionalCommandZoneCard(card)
+      setFormState({ ...formState, additionalCommandZoneCard: card.name,
+        colorIdentityId: matchingColorIdentity?.id ?? formState.colorIdentityId })
+    } else {
+      setSelectedCommanderCard(card)
+      setFormState({ ...formState, commander: card.name,
+        colorIdentityId: matchingColorIdentity?.id ?? formState.colorIdentityId })
+    }
     setCommanderSearchLoading(false)
     setCommanderResults([])
     setCommanderSearchError('')
-    setFormState({
-      ...formState,
-      commander: card.name,
-      colorIdentityId: matchingColorIdentity?.id ?? formState.colorIdentityId,
-    })
   }
 
   async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
@@ -592,7 +619,11 @@ function App() {
     clearCommanderPicker()
     setFormState({
       deckName: deck.deckName,
-      commander: deck.commander,
+      commander: deck.commandZoneCards?.find(card => card.role === 'commander')?.name ?? deck.commander,
+      additionalCommandZoneCard: deck.commandZoneCards?.find(card => card.role === 'background')?.name ??
+        deck.commandZoneCards?.filter(card => card.role === 'commander')[1]?.name ?? '',
+      additionalCommandZoneRole: deck.commandZoneCards?.some(card => card.role === 'background') ? 'background' : 'commander',
+      companion: deck.companion ?? '',
       bracket: deck.bracket,
       colorIdentityId: deck.colorIdentityId,
       archetypeId: deck.archetypeId,
@@ -624,9 +655,19 @@ function App() {
       ? decks.find((deck) => deck.deckId === editingDeckId)?.commander
       : null
     const commanderIsSelected = selectedCommanderCard?.name === trimmedCommander
-    const commanderIsUnchanged = editingDeckId !== null && originalCommander === trimmedCommander
+    const originalPrimary = editingDeckId
+      ? decks.find((deck) => deck.deckId === editingDeckId)?.commandZoneCards?.find(card => card.role === 'commander')?.name
+      : null
+    const commanderIsUnchanged = editingDeckId !== null && (originalPrimary === trimmedCommander || originalCommander === trimmedCommander)
+    const originalAdditional = editingDeckId
+      ? decks.find((deck) => deck.deckId === editingDeckId)?.commandZoneCards?.filter(card => card.role === formState.additionalCommandZoneRole)[1]?.name
+        ?? decks.find((deck) => deck.deckId === editingDeckId)?.commandZoneCards?.find(card => card.role === 'background')?.name
+      : null
+    const additionalIsSelected = !formState.additionalCommandZoneCard.trim()
+      || selectedAdditionalCommandZoneCard?.name === formState.additionalCommandZoneCard.trim()
+      || (editingDeckId !== null && originalAdditional === formState.additionalCommandZoneCard.trim())
 
-    if (!commanderIsSelected && !commanderIsUnchanged) {
+    if ((!commanderIsSelected && !commanderIsUnchanged) || !additionalIsSelected) {
       setActionError('Select a commander from the Scryfall results before saving.')
       return
     }
@@ -634,6 +675,14 @@ function App() {
     const payload: DeckUpsertRequest = {
       deckName: formState.deckName.trim(),
       commander: selectedCommanderCard?.name ?? trimmedCommander,
+      commandZoneCards: [
+        { name: selectedCommanderCard?.name ?? trimmedCommander, role: 'commander' },
+        ...(formState.additionalCommandZoneCard.trim() ? [{
+          name: selectedAdditionalCommandZoneCard?.name ?? formState.additionalCommandZoneCard.trim(),
+          role: formState.additionalCommandZoneRole,
+        }] : []),
+      ],
+      companion: formState.companion.trim() || null,
       bracket: formState.bracket,
       colorIdentityId: formState.colorIdentityId,
       archetypeId: formState.archetypeId,
@@ -679,7 +728,9 @@ function App() {
 
     const payload: DeckUpsertRequest = {
       deckName: deck.deckName,
-      commander: deck.commander,
+      commander: deck.commandZoneCards?.find(card => card.role === 'commander')?.name ?? deck.commander,
+      commandZoneCards: deck.commandZoneCards?.length ? deck.commandZoneCards : [{ name: deck.commander, role: 'commander' }],
+      companion: deck.companion,
       bracket: deck.bracket,
       colorIdentityId: deck.colorIdentityId,
       archetypeId: deck.archetypeId,
@@ -855,6 +906,8 @@ function App() {
           [
             deck.deckName,
             deck.commander,
+            ...(deck.commandZoneCards ?? []).map(card => card.name),
+            deck.companion ?? '',
             `Bracket ${deck.bracket}`,
             getColorIdentityLabel(deck),
             deck.archetypeName ?? 'Unassigned',
@@ -1013,7 +1066,10 @@ function App() {
                       <div className="deck-card-top">
                         <div className="deck-card-title-group">
                           <h3>{deck.deckName}</h3>
-                          <p>{deck.commander}</p>
+                          <p>{deck.commandZoneCards?.length
+                            ? deck.commandZoneCards.map(card => `${card.name}${card.role === 'background' ? ' (Background)' : ''}`).join(' + ')
+                            : deck.commander}</p>
+                          {deck.companion && <small>Companion · {deck.companion}</small>}
                         </div>
                         <strong className="deck-card-record">
                           {deck.wins}-{deck.losses}
@@ -1091,7 +1147,9 @@ function App() {
               <div className="log-game-heading">
                 <span className="eyebrow">Log Game</span>
                 <h2 id="log-game-heading">{loggingDeck.deckName}</h2>
-                <p>{loggingDeck.commander}</p>
+                <p>{loggingDeck.commandZoneCards?.length
+                  ? loggingDeck.commandZoneCards.map(card => `${card.name}${card.role === 'background' ? ' (Background)' : ''}`).join(' + ')
+                  : loggingDeck.commander}</p>
               </div>
 
               <div className="log-record-summary">
@@ -1166,6 +1224,28 @@ function App() {
                 aria-expanded={commanderResults.length > 0}
                 aria-controls="commander-results"
               />
+            </label>
+
+            <label>
+              <span>Second command-zone card (optional)</span>
+              <input value={formState.additionalCommandZoneCard}
+                onFocus={() => setActiveCommanderPicker('additional')}
+                onChange={(event) => handleAdditionalCommandZoneInputChange(event.target.value)}
+                maxLength={120} autoComplete="off" />
+            </label>
+            <label>
+              <span>Second card role</span>
+              <select value={formState.additionalCommandZoneRole}
+                onChange={(event) => setFormState({ ...formState, additionalCommandZoneRole: event.target.value as 'commander' | 'background' })}>
+                <option value="commander">Commander</option>
+                <option value="background">Background</option>
+              </select>
+            </label>
+            <label>
+              <span>Companion (optional)</span>
+              <input value={formState.companion}
+                onChange={(event) => setFormState({ ...formState, companion: event.target.value })}
+                maxLength={120} autoComplete="off" placeholder="Card with the companion ability" />
             </label>
 
             {commanderSearchLoading && (

@@ -11,6 +11,12 @@ public class DeckUpsertRequest
     [Required, StringLength(120, MinimumLength = 1)]
     public string Commander { get; set; } = string.Empty;
 
+    // Supports one or more command-zone cards, including a selected Background.
+    public List<CommandZoneCardRequest> CommandZoneCards { get; set; } = [];
+
+    [StringLength(120)]
+    public string? Companion { get; set; }
+
     [Range(1, 5)]
     public short Bracket { get; set; }
 
@@ -27,4 +33,13 @@ public class DeckUpsertRequest
 
     [StringLength(5000)]
     public string? Description { get; set; }
+}
+
+public class CommandZoneCardRequest
+{
+    [Required, StringLength(120, MinimumLength = 1)]
+    public string Name { get; set; } = string.Empty;
+
+    [Required, RegularExpression("^(commander|background)$")]
+    public string Role { get; set; } = "commander";
 }

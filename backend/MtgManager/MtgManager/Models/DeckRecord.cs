@@ -12,6 +12,8 @@ public class DeckRecord
     public string? ArchetypeName { get; set; }
     public string DeckName { get; set; } = string.Empty;
     public string Commander { get; set; } = string.Empty;
+    public List<CommandZoneCardRecord> CommandZoneCards { get; set; } = [];
+    public string? Companion { get; set; }
     public short Bracket { get; set; }
     public int CardCount { get; set; }
     public int Wins { get; set; }
@@ -19,4 +21,10 @@ public class DeckRecord
     public string? Description { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class CommandZoneCardRecord
+{
+    public string Name { get; set; } = string.Empty;
+    public string Role { get; set; } = "commander";
 }
