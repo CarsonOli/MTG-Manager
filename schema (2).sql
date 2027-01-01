@@ -136,10 +136,13 @@ REVOKE ALL ON mtg_private.scan_budget FROM PUBLIC, anon, authenticated;
 
 -- Expand saved lists on read so inventory follows edits and deletes without a backfill.
 -- Existing API writes use PascalCase JSON; also accept camelCase imports.
+-- Keep existing view columns in place. The combined label can exceed the primary commander's 120 characters.
 CREATE VIEW mtg_private.collection_cards WITH (security_invoker = true) AS
 SELECT d.user_id, d.deck_id, d.deck_name, d.commander, item.position,
        COALESCE(item.card->>'Name', item.card->>'name') AS card_name,
-       COALESCE(item.card->>'Quantity', item.card->>'quantity')::integer AS quantity
+       COALESCE(item.card->>'Quantity', item.card->>'quantity')::integer AS quantity,
+       COALESCE((SELECT string_agg(COALESCE(selected.card->>'name', selected.card->>'Name'), ' + ' ORDER BY selected.position)
+                 FROM jsonb_array_elements(d.command_zone_cards) WITH ORDINALITY AS selected(card, position)), d.commander) AS command_zone_label
 FROM public.decks d
 JOIN public.decklists l USING (deck_id)
 CROSS JOIN LATERAL jsonb_array_elements(l.cards) WITH ORDINALITY AS item(card, position);

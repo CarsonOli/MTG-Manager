@@ -20,7 +20,7 @@ public class CollectionController(DbConnectionFactory db, CurrentUserService cur
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT deck_id, deck_name, commander, card_name, quantity
+            SELECT deck_id, deck_name, command_zone_label, card_name, quantity
             FROM mtg_private.collection_cards
             WHERE user_id = @owner
             ORDER BY lower(deck_name), deck_id, position

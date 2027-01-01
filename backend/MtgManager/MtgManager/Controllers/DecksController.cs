@@ -288,14 +288,13 @@ public class DecksController : ControllerBase
         }
         if (resolved.Count == 2)
         {
-            var commander = resolved.Single(card => card.Selection.Role == "commander").Card;
             if (resolved.Any(card => card.Selection.Role == "background"))
             {
-                var second = resolved.Single(card => card.Selection.Role == "background").Card;
+                var commander = resolved.Single(card => card.Selection.Role == "commander").Card;
                 if (!commander.OracleText.Contains("choose a Background", StringComparison.OrdinalIgnoreCase))
                     return ([], string.Empty, "This commander does not allow a Background.");
             }
-            else if (!CanPairCommanders(commander, resolved.Single(card => card.Selection.Role == "commander" && card.Card != commander).Card))
+            else if (!CanPairCommanders(resolved[0].Card, resolved[1].Card))
             {
                 return ([], string.Empty, "These cards do not have a recognized Commander pairing ability.");
             }
