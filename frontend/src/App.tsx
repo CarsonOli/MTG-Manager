@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import './App.css'
 import { CollectionView } from './CollectionView'
@@ -296,6 +296,9 @@ function App() {
   const [archetypeFilter, setArchetypeFilter] = useState('')
   const [deckSort, setDeckSort] = useState<DeckSortOption>('updated')
   const [decklistDeck, setDecklistDeck] = useState<Deck | null>(null)
+  const leaveEditor = useRef<(() => boolean) | null>(null)
+  const [collectionDeckId, setCollectionDeckId] = useState<number | null>(null)
+  const [submittingDeck, setSubmittingDeck] = useState(false)
   const [loggingDeckId, setLoggingDeckId] = useState<number | null>(null)
 
   const totalGames = useMemo(() => (stats ? stats.totalWins + stats.totalLosses : 0), [stats])
@@ -461,7 +464,9 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [loggingDeckId])
 
-  function goToView(view: AppView) {
+  function goToView(view: AppView, collectionFilter: number | null = null) {
+    if (leaveEditor.current && !leaveEditor.current()) return
+    setCollectionDeckId(collectionFilter)
     setDecklistDeck(null)
     setActionError('')
     setAuthError('')
@@ -564,8 +569,10 @@ function App() {
   }
 
   async function signOut() {
+    if (leaveEditor.current && !leaveEditor.current()) return
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' })
+      leaveEditor.current = null
       window.location.reload()
     } catch {
       setSessionNotice('Sign-out could not be confirmed. Check your connection and try again.')
@@ -628,24 +635,24 @@ function App() {
       description: formState.description,
     }
 
+    if (submittingDeck) return
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
+    const addCards = !editingDeckId && submitter?.value !== 'deck-only'
+    setSubmittingDeck(true)
     try {
-      if (editingDeckId) {
-        await apiRequest<Deck>(`/api/decks/${editingDeckId}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        })
-      } else {
-        await apiRequest<Deck>('/api/decks', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        })
-      }
-
-      await Promise.all([loadDashboardData(), loadPublicStats()])
+      const deck = await apiRequest<Deck>(editingDeckId ? `/api/decks/${editingDeckId}` : '/api/decks', {
+        method: editingDeckId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      })
+      setDecks(previous => [deck, ...previous.filter(item => item.deckId !== deck.deckId)])
       resetDeckForm()
+      setDecklistDeck(addCards ? deck : null)
       setCurrentView('decks')
+      // A refresh failure must not invite another submission of an already-created deck.
+      await Promise.all([apiRequest<DeckStats>('/api/stats/decks').then(setStats), loadPublicStats()])
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Unable to save the deck.')
+    } finally {
+      setSubmittingDeck(false)
     }
   }
 
@@ -736,10 +743,13 @@ function App() {
             <span className="eyebrow">Public Deck Index</span>
             <h2 id="home-heading">See what the table is building.</h2>
             <p>
-              Browse high-level deck trends from every submitted list. Sign in when you are ready
-              to manage your own decks and private performance stats.
+              Explore public Commander trends, or build your own decklist from photos and pasted card names.
             </p>
           </div>
+
+          <button className="button-primary home-deck-action" onClick={openCreateDeckForm}>
+            {decks.length ? 'Create a deck' : 'Create your first deck'}
+          </button>
 
           {publicStatsError && (
             <p className="error-text public-error" role="alert">
@@ -890,7 +900,7 @@ function App() {
             </button>
           </div>
 
-          <form
+          {decks.length > 0 && <form
             className="deck-toolbar"
             role="search"
             aria-label="Filter saved decks"
@@ -967,12 +977,12 @@ function App() {
                 Clear
               </button>
             )}
-          </form>
+          </form>}
 
           {decks.length === 0 ? (
             <div className="empty-state">
               <strong>No decks yet.</strong>
-              <p>Submit your first Commander deck to start tracking records and trends.</p>
+              <p>Choose a commander, then scan a photo or paste your cards. You can also start with game tracking alone.</p>
             </div>
           ) : filteredDecks.length === 0 ? (
             <div className="empty-state">
@@ -1011,10 +1021,8 @@ function App() {
 
                       <div className="deck-card-meta">
                         <p>
-                          <span>Record</span>
-                          <strong>
-                            {deck.wins}-{deck.losses}
-                          </strong>
+                          <span>Decklist</span>
+                          <strong>{deck.cardCount == null ? 'View cards' : deck.cardCount ? `${deck.cardCount} cards` : 'No cards added'}</strong>
                         </p>
                         <p>{getDeckWinRate(deck)} win rate</p>
                         <p>Updated {formatUpdatedAt(deck.updatedAt)}</p>
@@ -1029,7 +1037,7 @@ function App() {
                         >
                           {isUpdatingRecord ? 'Logging...' : 'Log Game'}
                         </button>
-                        <button className="button-secondary" onClick={() => setDecklistDeck(deck)}>Decklist</button>
+                        <button className="button-secondary" onClick={() => setDecklistDeck(deck)}>{deck.cardCount === 0 ? 'Add cards' : 'View decklist'}</button>
                         <button className="button-text" onClick={() => startEditing(deck)}>
                           Edit
                         </button>
@@ -1119,8 +1127,8 @@ function App() {
         <div className="panel-heading compact page-heading-row">
           <div>
             <span className="eyebrow">Deck File</span>
-            <h2 id="deck-form-heading">{editingDeckId ? 'Edit Deck' : 'Submit New Deck'}</h2>
-            <p>Use clear labels and saved lookup values to keep deck data consistent.</p>
+            <h2 id="deck-form-heading">{editingDeckId ? 'Edit Deck' : 'Create a deck'}</h2>
+            <p>{editingDeckId ? 'Update your deck details and game record.' : 'Choose your commander, then add cards from a photo or a pasted list.'}</p>
           </div>
           <button className="button-secondary" onClick={() => goToView('decks')}>
             Back to Decks
@@ -1266,9 +1274,10 @@ function App() {
           </label>
 
           <div className="form-actions full-width">
-            <button type="submit" className="button-primary">
-              {editingDeckId ? 'Update Deck' : 'Submit Deck'}
+            <button type="submit" className="button-primary" disabled={submittingDeck}>
+              {submittingDeck ? 'Saving…' : editingDeckId ? 'Update Deck' : 'Create & add cards'}
             </button>
+            {!editingDeckId && <button type="submit" value="deck-only" className="button-secondary" disabled={submittingDeck}>Create deck only</button>}
             {editingDeckId && (
               <button type="button" className="button-secondary" onClick={resetDeckForm}>
                 Cancel Edit
@@ -1381,8 +1390,8 @@ function App() {
         <span className="eyebrow">{postLoginView ? 'Login Required' : 'Private Deck Dashboard'}</span>
         <h2 id="auth-heading">{authMode === 'login' ? 'Login to continue' : 'Create your account'}</h2>
         <p>
-          {postLoginView
-            ? 'Sign in to open your decks, collection, or stats.'
+          {postLoginView === 'deck-form' ? 'Sign in to create your deck, then scan or paste its cards.' : postLoginView
+            ? `Sign in to open your ${postLoginView}.`
             : 'Sign in to manage your decks, records, and private collection trends.'}
         </p>
 
@@ -1476,7 +1485,7 @@ function App() {
             aria-current={currentView === 'stats' ? 'page' : undefined}
             onClick={() => goToView('stats')}
           >
-            Stats
+            My stats
           </button>
           {username ? (
             <button className="button-secondary" onClick={signOut}>
@@ -1503,10 +1512,24 @@ function App() {
       {currentView === 'home' && renderHomeView()}
       {currentView === 'login' && renderAuthView()}
       {currentView === 'decks' && (decklistDeck && username
-        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} onClose={() => setDecklistDeck(null)} />
+        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} leaveGuard={leaveEditor} onClose={() => goToView('decks')}
+            onCollection={() => goToView('collection', decklistDeck.deckId)}
+            onSaved={count => setDecks(previous => previous.map(deck =>
+              deck.deckId === decklistDeck.deckId ? { ...deck, cardCount: count } : deck))} />
         : renderDeckListView())}
       {currentView === 'deck-form' && renderDeckFormView()}
-      {currentView === 'collection' && username && <CollectionView key={username} />}
+      {currentView === 'collection' && username && <CollectionView key={username}
+        initialDeckId={collectionDeckId}
+        onAddCards={() => decks.length ? goToView('decks') : openCreateDeckForm()}
+        onOpenDeck={async id => {
+          try {
+            const deck = decks.find(item => item.deckId === id) ?? await apiRequest<Deck>(`/api/decks/${id}`)
+            goToView('decks')
+            setDecklistDeck(deck)
+          } catch (error) {
+            setActionError(error instanceof Error ? error.message : 'Unable to open this deck.')
+          }
+        }} />}
       {currentView === 'stats' && renderStatsView()}
     </main>
   )
