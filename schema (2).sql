@@ -57,6 +57,8 @@ CREATE TABLE decks (
     archetype_id BIGINT REFERENCES archetypes(archetype_id) ON DELETE SET NULL,
     deck_name VARCHAR(120) NOT NULL,
     commander VARCHAR(120) NOT NULL,
+    command_zone_cards JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(command_zone_cards) = 'array'),
+    companion VARCHAR(120),
     bracket SMALLINT NOT NULL,
     wins INTEGER NOT NULL DEFAULT 0,
     losses INTEGER NOT NULL DEFAULT 0,

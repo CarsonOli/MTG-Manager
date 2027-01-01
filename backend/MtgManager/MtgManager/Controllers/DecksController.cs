@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MtgManager.Data;
@@ -6,6 +7,7 @@ using MtgManager.Dtos;
 using MtgManager.Models;
 using MtgManager.Services;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace MtgManager.Controllers;
 
@@ -42,7 +44,8 @@ public class DecksController : ControllerBase
                    d.archetype_id, a.name, d.deck_name, d.commander, d.bracket,
                    d.wins, d.losses, d.description, d.created_at, d.updated_at,
                    COALESCE((SELECT SUM(c.quantity) FROM mtg_private.collection_cards c
-                             WHERE c.deck_id = d.deck_id AND c.user_id = d.user_id), 0)::int
+                             WHERE c.deck_id = d.deck_id AND c.user_id = d.user_id), 0)::int,
+                   d.command_zone_cards::text, d.companion
             FROM decks d
             JOIN color_identities ci ON ci.color_identity_id = d.color_identity_id
             LEFT JOIN archetypes a ON a.archetype_id = d.archetype_id
@@ -80,28 +83,35 @@ public class DecksController : ControllerBase
             return BadRequest(validationError);
         }
 
-        var commander = await scryfallCommanderService.GetCommanderAsync(request.Commander, HttpContext.RequestAborted);
-        if (!commander.IsValid)
+        var selections = request.CommandZoneCards.Count == 0
+            ? new List<CommandZoneCardRequest> { new() { Name = request.Commander, Role = "commander" } }
+            : request.CommandZoneCards;
+        var verified = await VerifyCommandZoneCards(selections);
+        if (verified.Error is not null)
         {
-            return BadRequest(commander.ErrorMessage);
+            return BadRequest(verified.Error);
         }
 
         var colorValidationError = await ValidateCommanderColorIdentity(
             connection,
             request.ColorIdentityId,
-            commander.ColorIdentityCode ?? string.Empty);
+            verified.ColorIdentityCode);
         if (colorValidationError is not null)
         {
             return BadRequest(colorValidationError);
         }
+        var companion = await VerifyCompanion(request.Companion);
+        if (companion.Error is not null) return BadRequest(companion.Error);
+        if (companion.Name is not null && verified.Cards.Any(card => string.Equals(card.Name, companion.Name, StringComparison.OrdinalIgnoreCase)))
+            return BadRequest("A command-zone card cannot also be the deck's Companion.");
 
         const string insertSql = @"
-            INSERT INTO decks (user_id, color_identity_id, archetype_id, deck_name, commander, bracket, wins, losses, description)
-            VALUES (@userId, @colorIdentityId, @archetypeId, @deckName, @commander, @bracket, @wins, @losses, @description)
+            INSERT INTO decks (user_id, color_identity_id, archetype_id, deck_name, commander, command_zone_cards, companion, bracket, wins, losses, description)
+            VALUES (@userId, @colorIdentityId, @archetypeId, @deckName, @commander, @commandZoneCards, @companion, @bracket, @wins, @losses, @description)
             RETURNING deck_id;";
 
         await using var insertCommand = new NpgsqlCommand(insertSql, connection);
-        AddDeckParameters(insertCommand, request, userId.Value, commander.Name ?? request.Commander.Trim());
+        AddDeckParameters(insertCommand, request, userId.Value, verified.Cards, companion.Name);
 
         long deckId;
         try
@@ -157,25 +167,21 @@ public class DecksController : ControllerBase
             return BadRequest(validationError);
         }
 
-        var commanderName = request.Commander.Trim();
-        var commanderColorCode = existingDeck.ColorIdentityCode;
-        if (!string.Equals(existingDeck.Commander, commanderName, StringComparison.Ordinal))
-        {
-            var commander = await scryfallCommanderService.GetCommanderAsync(request.Commander, HttpContext.RequestAborted);
-            if (!commander.IsValid)
-            {
-                return BadRequest(commander.ErrorMessage);
-            }
+        var selections = request.CommandZoneCards.Count == 0
+            ? new List<CommandZoneCardRequest> { new() { Name = request.Commander, Role = "commander" } }
+            : request.CommandZoneCards;
+        var verified = await VerifyCommandZoneCards(selections);
+        if (verified.Error is not null) return BadRequest(verified.Error);
 
-            commanderName = commander.Name ?? commanderName;
-            commanderColorCode = commander.ColorIdentityCode ?? commanderColorCode;
-        }
-
-        var colorValidationError = await ValidateCommanderColorIdentity(connection, request.ColorIdentityId, commanderColorCode);
+        var colorValidationError = await ValidateCommanderColorIdentity(connection, request.ColorIdentityId, verified.ColorIdentityCode);
         if (colorValidationError is not null)
         {
             return BadRequest(colorValidationError);
         }
+        var companion = await VerifyCompanion(request.Companion);
+        if (companion.Error is not null) return BadRequest(companion.Error);
+        if (companion.Name is not null && verified.Cards.Any(card => string.Equals(card.Name, companion.Name, StringComparison.OrdinalIgnoreCase)))
+            return BadRequest("A command-zone card cannot also be the deck's Companion.");
 
         const string updateSql = @"
             UPDATE decks
@@ -183,6 +189,8 @@ public class DecksController : ControllerBase
                 archetype_id = @archetypeId,
                 deck_name = @deckName,
                 commander = @commander,
+                command_zone_cards = @commandZoneCards,
+                companion = @companion,
                 bracket = @bracket,
                 wins = @wins,
                 losses = @losses,
@@ -191,7 +199,7 @@ public class DecksController : ControllerBase
             WHERE deck_id = @deckId AND user_id = @userId;";
 
         await using var updateCommand = new NpgsqlCommand(updateSql, connection);
-        AddDeckParameters(updateCommand, request, userId.Value, commanderName);
+        AddDeckParameters(updateCommand, request, userId.Value, verified.Cards, companion.Name);
         updateCommand.Parameters.AddWithValue("deckId", deckId);
 
         try
@@ -234,17 +242,90 @@ public class DecksController : ControllerBase
         return long.TryParse(userIdValue, out var userId) ? userId : null;
     }
 
-    private static void AddDeckParameters(NpgsqlCommand command, DeckUpsertRequest request, long userId, string commanderName)
+    private static void AddDeckParameters(NpgsqlCommand command, DeckUpsertRequest request, long userId, List<CommandZoneCardRecord> cards, string? companion)
     {
         command.Parameters.AddWithValue("userId", userId);
         command.Parameters.AddWithValue("colorIdentityId", request.ColorIdentityId);
         command.Parameters.AddWithValue("archetypeId", request.ArchetypeId is null ? DBNull.Value : request.ArchetypeId.Value);
         command.Parameters.AddWithValue("deckName", request.DeckName.Trim());
-        command.Parameters.AddWithValue("commander", commanderName);
+        var primaryCommander = cards.First(card => card.Role == "commander").Name;
+        command.Parameters.AddWithValue("commander", primaryCommander);
+        command.Parameters.AddWithValue("commandZoneCards", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(cards));
+        command.Parameters.AddWithValue("companion", (object?)companion ?? DBNull.Value);
         command.Parameters.AddWithValue("bracket", request.Bracket);
         command.Parameters.AddWithValue("wins", request.Wins);
         command.Parameters.AddWithValue("losses", request.Losses);
         command.Parameters.AddWithValue("description", string.IsNullOrWhiteSpace(request.Description) ? DBNull.Value : request.Description.Trim());
+    }
+
+    // Resolves selected cards on the server and combines their color identities before saving.
+    private async Task<(List<CommandZoneCardRecord> Cards, string ColorIdentityCode, string? Error)> VerifyCommandZoneCards(
+        List<CommandZoneCardRequest> selections)
+    {
+        if (selections.Count is < 1 or > 2) return ([], string.Empty, "Choose one or two command-zone cards.");
+        if (selections.Count(card => card.Role == "background") > 1
+            || selections.Count(card => card.Role == "commander") < 1)
+            return ([], string.Empty, "Choose a commander and at most one Background.");
+        if (selections.Any(card => card.Role == "background") && selections.Count != 2)
+            return ([], string.Empty, "A Background must be selected with its commander.");
+        if (selections.Select(card => card.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != selections.Count)
+            return ([], string.Empty, "A card cannot fill two command-zone roles.");
+
+        var cards = new List<CommandZoneCardRecord>();
+        var resolved = new List<(CommandZoneCardRequest Selection, ScryfallCommanderResult Card)>();
+        var colors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var selection in selections)
+        {
+            var verified = await scryfallCommanderService.GetCommanderAsync(
+                selection.Name, HttpContext.RequestAborted, selection.Role == "background");
+            if (!verified.IsValid)
+                return ([], string.Empty, verified.ErrorMessage);
+            cards.Add(new CommandZoneCardRecord { Name = verified.Name!, Role = selection.Role });
+            resolved.Add((selection, verified));
+            // Re-fetching these color values would waste a lookup, so the lookup result includes the normalized set.
+            foreach (var color in (verified.ColorIdentityCode ?? "C").Where(char.IsLetter))
+                if (color != 'C') colors.Add(color.ToString());
+        }
+        if (resolved.Count == 2)
+        {
+            var commander = resolved.Single(card => card.Selection.Role == "commander").Card;
+            if (resolved.Any(card => card.Selection.Role == "background"))
+            {
+                var second = resolved.Single(card => card.Selection.Role == "background").Card;
+                if (!commander.OracleText.Contains("choose a Background", StringComparison.OrdinalIgnoreCase))
+                    return ([], string.Empty, "This commander does not allow a Background.");
+            }
+            else if (!CanPairCommanders(commander, resolved.Single(card => card.Selection.Role == "commander" && card.Card != commander).Card))
+            {
+                return ([], string.Empty, "These cards do not have a recognized Commander pairing ability.");
+            }
+        }
+        var code = string.Concat(ColorOrder.Where(color => colors.Contains(color.ToString())));
+        return (cards, string.IsNullOrEmpty(code) ? "C" : code, null);
+    }
+
+    // Supports the established two-commander pairing mechanics and named Partner pairs.
+    private static bool CanPairCommanders(ScryfallCommanderResult first, ScryfallCommanderResult second)
+    {
+        bool Has(ScryfallCommanderResult card, string keyword) =>
+            card.Keywords.Contains(keyword, StringComparer.OrdinalIgnoreCase);
+        var partnerWith = (ScryfallCommanderResult card, string name) =>
+            card.OracleText.Contains($"Partner with {name}", StringComparison.OrdinalIgnoreCase);
+        var partners = Has(first, "Partner") && Has(second, "Partner");
+        var friends = Has(first, "Friends forever") && Has(second, "Friends forever");
+        var namedPartner = partnerWith(first, second.Name ?? "") || partnerWith(second, first.Name ?? "");
+        var doctorsCompanion = (Has(first, "Doctor's companion") && second.TypeLine.Contains("Time Lord", StringComparison.OrdinalIgnoreCase)
+                && second.TypeLine.Contains("Doctor", StringComparison.OrdinalIgnoreCase))
+            || (Has(second, "Doctor's companion") && first.TypeLine.Contains("Time Lord", StringComparison.OrdinalIgnoreCase)
+                && first.TypeLine.Contains("Doctor", StringComparison.OrdinalIgnoreCase));
+        return partners || friends || namedPartner || doctorsCompanion;
+    }
+
+    private async Task<(string? Name, string? Error)> VerifyCompanion(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return (null, null);
+        var result = await scryfallCommanderService.GetCompanionAsync(name, HttpContext.RequestAborted);
+        return result.IsValid ? (result.Name, null) : (null, result.ErrorMessage);
     }
 
     // Verifies foreign keys before insert/update so errors are user-friendly.
@@ -342,7 +423,8 @@ public class DecksController : ControllerBase
                    d.archetype_id, a.name, d.deck_name, d.commander, d.bracket,
                    d.wins, d.losses, d.description, d.created_at, d.updated_at,
                    COALESCE((SELECT SUM(c.quantity) FROM mtg_private.collection_cards c
-                             WHERE c.deck_id = d.deck_id AND c.user_id = d.user_id), 0)::int
+                             WHERE c.deck_id = d.deck_id AND c.user_id = d.user_id), 0)::int,
+                   d.command_zone_cards::text, d.companion
             FROM decks d
             JOIN color_identities ci ON ci.color_identity_id = d.color_identity_id
             LEFT JOIN archetypes a ON a.archetype_id = d.archetype_id
@@ -381,7 +463,9 @@ public class DecksController : ControllerBase
             Description = reader.IsDBNull(12) ? null : reader.GetString(12),
             CreatedAt = reader.GetFieldValue<DateTimeOffset>(13),
             UpdatedAt = reader.GetFieldValue<DateTimeOffset>(14),
-            CardCount = reader.GetInt32(15)
+            CardCount = reader.GetInt32(15),
+            CommandZoneCards = JsonSerializer.Deserialize<List<CommandZoneCardRecord>>(reader.GetString(16), JsonSerializerOptions.Web) ?? [],
+            Companion = reader.IsDBNull(17) ? null : reader.GetString(17)
         };
     }
 }

@@ -75,7 +75,7 @@ function mapCommanderCard(card: ScryfallCard): CommanderCard | null {
   }
 }
 
-// Searches legal legendary creatures so newly saved deck commanders use Scryfall's exact card names.
+// Includes noncreature commander exceptions and Backgrounds; the API applies role-specific eligibility checks.
 export async function searchCommanderCards(query: string, signal?: AbortSignal) {
   const trimmedQuery = query.trim()
 
@@ -83,7 +83,7 @@ export async function searchCommanderCards(query: string, signal?: AbortSignal) 
     return []
   }
 
-  const searchQuery = `name:${quoteScryfallValue(trimmedQuery)} t:legendary t:creature legal:commander`
+  const searchQuery = `name:${quoteScryfallValue(trimmedQuery)} legal:commander`
   const params = new URLSearchParams({
     q: searchQuery,
     unique: 'cards',

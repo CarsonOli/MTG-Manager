@@ -91,7 +91,11 @@ export function DecklistEditor({ deck, leaveGuardRef, onClose, onCollection, onS
 
   return <section className="panel list-editor" aria-labelledby="decklist-heading">
     <div className="page-heading-row"><div><span className="eyebrow">Decklist</span>
-      <h2 id="decklist-heading" ref={heading} tabIndex={-1}>{deck.deckName}</h2><p>{deck.commander}</p></div>
+      <h2 id="decklist-heading" ref={heading} tabIndex={-1}>{deck.deckName}</h2>
+      <p>{deck.commandZoneCards?.length
+        ? deck.commandZoneCards.map(card => `${card.name}${card.role === 'background' ? ' (Background)' : ''}`).join(' + ')
+        : deck.commander}</p>
+      {deck.companion && <p>Companion · {deck.companion}</p>}</div>
       <button className="button-secondary" onClick={onClose} disabled={saving}>Back to decks</button></div>
     {!saved && !error && <p role="status">Loading decklist…</p>}
     {error && <p className="error-text" role="alert">{error}</p>}
@@ -123,7 +127,8 @@ export function DecklistEditor({ deck, leaveGuardRef, onClose, onCollection, onS
           <button className="button-text" disabled={!!invalid || saving} onClick={() => setEditing(false)}>Preview list</button>
         </> : cards.length > 0 && <ul className="decklist-rows" aria-label="Decklist cards">
           {cards.map(card => <li key={card.name}><b>×{card.quantity}</b><span>{card.name}
-            {cardNameKey(card.name) === cardNameKey(deck.commander) && <small>Commander</small>}</span></li>)}
+            {deck.commandZoneCards?.some(selected => cardNameKey(selected.name) === cardNameKey(card.name))
+              ? <small>Command zone</small> : null}</span></li>)}
         </ul>}
       </>}
       {importing && <PhotoImport path={path} onPhotoSelected={() => setHasPhoto(true)} onCancel={finishImport} onAdd={names => {

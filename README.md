@@ -97,3 +97,7 @@ Use HTTPS or localhost for the in-page camera. Upload accepts JPEG, PNG and WebP
 Apply `supabase/migrations/20270101000000_collection_cards.sql` **before deploying the updated API**, then deploy the frontend. This migration creates the private, invoker-rights inventory view. It reads existing decklists in place, so there is no backfill or seed change. Installations using a dedicated API role also need schema usage and SELECT on this view, in addition to their existing owner-scoped access to the source tables.
 
 Collection opens with all saved cards combined across decks. Filter by deck, search by name, sort by copies or mana value, and expand a card to open its deck. A saved decklist links back to its filtered collection. Scan reviews keep physical column order and require confirmation for uncertain included titles. Add each photo to the draft, then save the decklist to update Collection.
+
+## Commander variants
+
+Apply `supabase/migrations/20270102000000_commander_variants.sql` before deploying the updated API and frontend. Existing commander records are copied into the new command-zone card data. Decks can then store one or two command-zone cards, a Background role, and one Companion separately from the saved owned-card list. Commander eligibility and the common Partner, Friends forever, Doctor's companion, Partner with, and choose a Background pairings are checked against Scryfall card data. The Companion must be a Commander-legal card with the companion ability.

@@ -21,6 +21,8 @@ export type Deck = {
   archetypeName: string | null
   deckName: string
   commander: string
+  commandZoneCards: { name: string; role: 'commander' | 'background' }[]
+  companion: string | null
   bracket: number
   wins: number
   losses: number
@@ -32,6 +34,8 @@ export type Deck = {
 export type DeckUpsertRequest = {
   deckName: string
   commander: string
+  commandZoneCards: { name: string; role: 'commander' | 'background' }[]
+  companion: string | null
   bracket: number
   colorIdentityId: number
   archetypeId: number | null
