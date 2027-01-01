@@ -13,6 +13,7 @@ export type LookupItem = {
 export type Deck = {
   deckId: number
   userId: number
+  cardCount?: number
   colorIdentityId: number
   colorIdentityCode: string
   colorIdentityName: string

@@ -35,7 +35,7 @@ public class DecklistsController(DbConnectionFactory db, CurrentUserService curr
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return NotFound();
         return Ok(new DecklistDto { Revision = reader.GetInt32(0),
-            Cards = JsonSerializer.Deserialize<List<DecklistCard>>(reader.GetString(1))! });
+            Cards = JsonSerializer.Deserialize<List<DecklistCard>>(reader.GetString(1), JsonSerializerOptions.Web)! });
     }
 
     [HttpPut]

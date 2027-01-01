@@ -13,6 +13,7 @@ public class DeckRecord
     public string DeckName { get; set; } = string.Empty;
     public string Commander { get; set; } = string.Empty;
     public short Bracket { get; set; }
+    public int CardCount { get; set; }
     public int Wins { get; set; }
     public int Losses { get; set; }
     public string? Description { get; set; }

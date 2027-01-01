@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MtgManager.Data;
@@ -21,18 +20,24 @@ public class CollectionController(DbConnectionFactory db, CurrentUserService cur
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT d.deck_id, d.deck_name, d.commander, l.cards::text
-            FROM decks d JOIN decklists l USING (deck_id)
-            WHERE d.user_id = @owner AND jsonb_array_length(l.cards) > 0
-            ORDER BY lower(d.deck_name), d.deck_id
+            SELECT deck_id, deck_name, commander, card_name, quantity
+            FROM mtg_private.collection_cards
+            WHERE user_id = @owner
+            ORDER BY lower(deck_name), deck_id, position
             """, connection);
         command.Parameters.AddWithValue("owner", user.UserId);
         var decks = new List<CollectionDeck>();
         await using var reader = await command.ExecuteReaderAsync(ct);
+        CollectionDeck? deck = null;
         while (await reader.ReadAsync(ct))
         {
-            decks.Add(new CollectionDeck(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
-                JsonSerializer.Deserialize<List<DecklistCard>>(reader.GetString(3), JsonSerializerOptions.Web)!));
+            var deckId = reader.GetInt64(0);
+            if (deck?.DeckId != deckId)
+            {
+                deck = new CollectionDeck(deckId, reader.GetString(1), reader.GetString(2), []);
+                decks.Add(deck);
+            }
+            deck.Cards.Add(new DecklistCard(reader.GetString(3), reader.GetInt32(4)));
         }
         return Ok(decks);
     }
