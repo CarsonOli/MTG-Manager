@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import './App.css'
 import { CollectionView } from './CollectionView'
@@ -296,6 +296,9 @@ function App() {
   const [archetypeFilter, setArchetypeFilter] = useState('')
   const [deckSort, setDeckSort] = useState<DeckSortOption>('updated')
   const [decklistDeck, setDecklistDeck] = useState<Deck | null>(null)
+  const leaveEditor = useRef<(() => boolean) | null>(null)
+  const [collectionDeckId, setCollectionDeckId] = useState<number | null>(null)
+  const [submittingDeck, setSubmittingDeck] = useState(false)
   const [loggingDeckId, setLoggingDeckId] = useState<number | null>(null)
 
   const totalGames = useMemo(() => (stats ? stats.totalWins + stats.totalLosses : 0), [stats])
@@ -309,29 +312,35 @@ function App() {
   )
 
   // Loads public totals that can be shown before a visitor signs in.
-  async function loadPublicStats() {
+  function loadPublicStats(signal?: AbortSignal) {
+    return apiRequest<PublicDeckStats>('/api/stats/public', { signal })
+      .then(stats => {
+        if (signal?.aborted) return
+        setPublicStatsError('')
+        setPublicStats(stats)
+      })
+      .catch(error => {
+        if (!signal?.aborted) setPublicStatsError(error instanceof Error ? error.message : 'Unable to load public stats.')
+      })
+      .finally(() => { if (!signal?.aborted) setPublicStatsLoading(false) })
+  }
+
+  function refreshPublicStats() {
     setPublicStatsLoading(true)
     setPublicStatsError('')
-
-    try {
-      const statsResponse = await apiRequest<PublicDeckStats>('/api/stats/public')
-      setPublicStats(statsResponse)
-    } catch (error) {
-      setPublicStatsError(error instanceof Error ? error.message : 'Unable to load public stats.')
-    } finally {
-      setPublicStatsLoading(false)
-    }
+    return loadPublicStats()
   }
 
   // Loads all private dashboard data so protected views have current information.
-  async function loadDashboardData() {
+  const loadDashboardData = useCallback(async (signal?: AbortSignal) => {
     const [decksResponse, statsResponse, colorsResponse, archetypesResponse] = await Promise.all([
-      apiRequest<Deck[]>('/api/decks'),
-      apiRequest<DeckStats>('/api/stats/decks'),
-      apiRequest<LookupItem[]>('/api/lookups/color-identities'),
-      apiRequest<LookupItem[]>('/api/lookups/archetypes'),
+      apiRequest<Deck[]>('/api/decks', { signal }),
+      apiRequest<DeckStats>('/api/stats/decks', { signal }),
+      apiRequest<LookupItem[]>('/api/lookups/color-identities', { signal }),
+      apiRequest<LookupItem[]>('/api/lookups/archetypes', { signal }),
     ])
 
+    if (signal?.aborted) return
     setDecks(decksResponse)
     setStats(statsResponse)
     setColorIdentities(colorsResponse)
@@ -341,7 +350,15 @@ function App() {
       ...current,
       colorIdentityId: current.colorIdentityId || colorsResponse[0]?.id || 0,
     }))
-  }
+  }, [])
+
+  // Load private data only after the API confirms a restored or newly opened session.
+  const openAccount = useCallback((name: string, signal?: AbortSignal) => {
+    setUsername(name)
+    loadDashboardData(signal).catch((error: Error) => {
+      if (!signal?.aborted) setActionError(error.message)
+    })
+  }, [loadDashboardData])
 
   useEffect(() => {
     // Drop credentials saved by older clients and restore only a server-confirmed session.
@@ -349,7 +366,7 @@ function App() {
     localStorage.removeItem('mtgUsername')
     const controller = new AbortController()
     apiRequest<Pick<AuthResponse, 'username'>>('/api/auth/me', { signal: controller.signal })
-      .then(account => { if (!controller.signal.aborted) setUsername(account.username) })
+      .then(account => { if (!controller.signal.aborted) openAccount(account.username, controller.signal) })
       .catch(() => { /* Public views also work without a session. */ })
     const expired = () => window.location.reload()
     window.addEventListener('mtg-session-expired', expired)
@@ -357,27 +374,18 @@ function App() {
       controller.abort()
       window.removeEventListener('mtg-session-expired', expired)
     }
-  }, [])
+  }, [openAccount])
 
   useEffect(() => {
-    loadPublicStats()
+    const controller = new AbortController()
+    void loadPublicStats(controller.signal)
+    return () => controller.abort()
   }, [])
-
-  useEffect(() => {
-    if (!username) {
-      return
-    }
-
-    loadDashboardData().catch((error: Error) => {
-      setActionError(error.message)
-    })
-  }, [username])
 
   useEffect(() => {
     const topCommanderNames = publicStats?.topCommanders.map((item) => item.commander) ?? []
 
     if (topCommanderNames.length === 0) {
-      setTopCommanderCards({})
       return
     }
 
@@ -414,9 +422,6 @@ function App() {
     const selectedName = selectedCommanderCard?.name ?? ''
 
     if (currentView !== 'deck-form' || commanderQuery.length < 2 || commanderQuery === selectedName) {
-      setCommanderResults([])
-      setCommanderSearchLoading(false)
-      setCommanderSearchError('')
       return
     }
 
@@ -426,9 +431,10 @@ function App() {
       setCommanderSearchError('')
 
       try {
-        setCommanderResults(await searchCommanderCards(commanderQuery, controller.signal))
+        const results = await searchCommanderCards(commanderQuery, controller.signal)
+        if (!controller.signal.aborted) setCommanderResults(results)
       } catch (error) {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        if (!controller.signal.aborted) {
           setCommanderSearchError(error instanceof Error ? error.message : 'Unable to search Scryfall.')
         }
       } finally {
@@ -461,7 +467,9 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [loggingDeckId])
 
-  function goToView(view: AppView) {
+  function goToView(view: AppView, collectionFilter: number | null = null) {
+    if (leaveEditor.current && !leaveEditor.current()) return
+    setCollectionDeckId(collectionFilter)
     setDecklistDeck(null)
     setActionError('')
     setAuthError('')
@@ -500,6 +508,9 @@ function App() {
 
   // User edits clear the selected card so saves only use a deliberate Scryfall result.
   function handleCommanderInputChange(value: string) {
+    setCommanderResults([])
+    setCommanderSearchError('')
+    setCommanderSearchLoading(false)
     setFormState({ ...formState, commander: value })
 
     if (selectedCommanderCard && selectedCommanderCard.name !== value.trim()) {
@@ -511,6 +522,7 @@ function App() {
     const matchingColorIdentity = getCommanderColorIdentityLookup(card, colorIdentities)
 
     setSelectedCommanderCard(card)
+    setCommanderSearchLoading(false)
     setCommanderResults([])
     setCommanderSearchError('')
     setFormState({
@@ -552,7 +564,7 @@ function App() {
       } catch {
         throw new Error('Your session could not be confirmed. Allow cookies for this site and try signing in again.')
       }
-      setUsername(authResponse.username)
+      openAccount(authResponse.username)
       setSessionNotice('')
       setCurrentView(postLoginView ?? 'decks')
       setPostLoginView(null)
@@ -564,8 +576,10 @@ function App() {
   }
 
   async function signOut() {
+    if (leaveEditor.current && !leaveEditor.current()) return
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' })
+      leaveEditor.current = null
       window.location.reload()
     } catch {
       setSessionNotice('Sign-out could not be confirmed. Check your connection and try again.')
@@ -628,24 +642,24 @@ function App() {
       description: formState.description,
     }
 
+    if (submittingDeck) return
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
+    const addCards = !editingDeckId && submitter?.value !== 'deck-only'
+    setSubmittingDeck(true)
     try {
-      if (editingDeckId) {
-        await apiRequest<Deck>(`/api/decks/${editingDeckId}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        })
-      } else {
-        await apiRequest<Deck>('/api/decks', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        })
-      }
-
-      await Promise.all([loadDashboardData(), loadPublicStats()])
+      const deck = await apiRequest<Deck>(editingDeckId ? `/api/decks/${editingDeckId}` : '/api/decks', {
+        method: editingDeckId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      })
+      setDecks(previous => [deck, ...previous.filter(item => item.deckId !== deck.deckId)])
       resetDeckForm()
+      setDecklistDeck(addCards ? deck : null)
       setCurrentView('decks')
+      // A refresh failure must not invite another submission of an already-created deck.
+      await Promise.all([apiRequest<DeckStats>('/api/stats/decks').then(setStats), refreshPublicStats()])
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Unable to save the deck.')
+    } finally {
+      setSubmittingDeck(false)
     }
   }
 
@@ -682,7 +696,7 @@ function App() {
         method: 'PUT',
         body: JSON.stringify(payload),
       })
-      await Promise.all([loadDashboardData(), loadPublicStats()])
+      await Promise.all([loadDashboardData(), refreshPublicStats()])
       return true
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Unable to update the deck record.')
@@ -711,7 +725,7 @@ function App() {
     setActionError('')
     try {
       await apiRequest<void>(`/api/decks/${deckId}`, { method: 'DELETE' })
-      await Promise.all([loadDashboardData(), loadPublicStats()])
+      await Promise.all([loadDashboardData(), refreshPublicStats()])
       if (editingDeckId === deckId) {
         resetDeckForm()
       }
@@ -736,10 +750,13 @@ function App() {
             <span className="eyebrow">Public Deck Index</span>
             <h2 id="home-heading">See what the table is building.</h2>
             <p>
-              Browse high-level deck trends from every submitted list. Sign in when you are ready
-              to manage your own decks and private performance stats.
+              Explore public Commander trends, or build your own decklist from photos and pasted card names.
             </p>
           </div>
+
+          <button className="button-primary home-deck-action" onClick={openCreateDeckForm}>
+            {decks.length ? 'Create a deck' : 'Create your first deck'}
+          </button>
 
           {publicStatsError && (
             <p className="error-text public-error" role="alert">
@@ -890,7 +907,7 @@ function App() {
             </button>
           </div>
 
-          <form
+          {decks.length > 0 && <form
             className="deck-toolbar"
             role="search"
             aria-label="Filter saved decks"
@@ -967,12 +984,12 @@ function App() {
                 Clear
               </button>
             )}
-          </form>
+          </form>}
 
           {decks.length === 0 ? (
             <div className="empty-state">
               <strong>No decks yet.</strong>
-              <p>Submit your first Commander deck to start tracking records and trends.</p>
+              <p>Choose a commander, then scan a photo or paste your cards. You can also start with game tracking alone.</p>
             </div>
           ) : filteredDecks.length === 0 ? (
             <div className="empty-state">
@@ -1011,10 +1028,8 @@ function App() {
 
                       <div className="deck-card-meta">
                         <p>
-                          <span>Record</span>
-                          <strong>
-                            {deck.wins}-{deck.losses}
-                          </strong>
+                          <span>Decklist</span>
+                          <strong>{deck.cardCount == null ? 'View cards' : deck.cardCount ? `${deck.cardCount} cards` : 'No cards added'}</strong>
                         </p>
                         <p>{getDeckWinRate(deck)} win rate</p>
                         <p>Updated {formatUpdatedAt(deck.updatedAt)}</p>
@@ -1029,7 +1044,7 @@ function App() {
                         >
                           {isUpdatingRecord ? 'Logging...' : 'Log Game'}
                         </button>
-                        <button className="button-secondary" onClick={() => setDecklistDeck(deck)}>Decklist</button>
+                        <button className="button-secondary" onClick={() => setDecklistDeck(deck)}>{deck.cardCount === 0 ? 'Add cards' : 'View decklist'}</button>
                         <button className="button-text" onClick={() => startEditing(deck)}>
                           Edit
                         </button>
@@ -1119,8 +1134,8 @@ function App() {
         <div className="panel-heading compact page-heading-row">
           <div>
             <span className="eyebrow">Deck File</span>
-            <h2 id="deck-form-heading">{editingDeckId ? 'Edit Deck' : 'Submit New Deck'}</h2>
-            <p>Use clear labels and saved lookup values to keep deck data consistent.</p>
+            <h2 id="deck-form-heading">{editingDeckId ? 'Edit Deck' : 'Create a deck'}</h2>
+            <p>{editingDeckId ? 'Update your deck details and game record.' : 'Choose your commander, then add cards from a photo or a pasted list.'}</p>
           </div>
           <button className="button-secondary" onClick={() => goToView('decks')}>
             Back to Decks
@@ -1266,9 +1281,10 @@ function App() {
           </label>
 
           <div className="form-actions full-width">
-            <button type="submit" className="button-primary">
-              {editingDeckId ? 'Update Deck' : 'Submit Deck'}
+            <button type="submit" className="button-primary" disabled={submittingDeck}>
+              {submittingDeck ? 'Saving…' : editingDeckId ? 'Update Deck' : 'Create & add cards'}
             </button>
+            {!editingDeckId && <button type="submit" value="deck-only" className="button-secondary" disabled={submittingDeck}>Create deck only</button>}
             {editingDeckId && (
               <button type="button" className="button-secondary" onClick={resetDeckForm}>
                 Cancel Edit
@@ -1381,8 +1397,8 @@ function App() {
         <span className="eyebrow">{postLoginView ? 'Login Required' : 'Private Deck Dashboard'}</span>
         <h2 id="auth-heading">{authMode === 'login' ? 'Login to continue' : 'Create your account'}</h2>
         <p>
-          {postLoginView
-            ? 'Sign in to open your decks, collection, or stats.'
+          {postLoginView === 'deck-form' ? 'Sign in to create your deck, then scan or paste its cards.' : postLoginView
+            ? `Sign in to open your ${postLoginView}.`
             : 'Sign in to manage your decks, records, and private collection trends.'}
         </p>
 
@@ -1476,7 +1492,7 @@ function App() {
             aria-current={currentView === 'stats' ? 'page' : undefined}
             onClick={() => goToView('stats')}
           >
-            Stats
+            My stats
           </button>
           {username ? (
             <button className="button-secondary" onClick={signOut}>
@@ -1503,10 +1519,24 @@ function App() {
       {currentView === 'home' && renderHomeView()}
       {currentView === 'login' && renderAuthView()}
       {currentView === 'decks' && (decklistDeck && username
-        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} onClose={() => setDecklistDeck(null)} />
+        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} leaveGuardRef={leaveEditor} onClose={() => goToView('decks')}
+            onCollection={() => goToView('collection', decklistDeck.deckId)}
+            onSaved={count => setDecks(previous => previous.map(deck =>
+              deck.deckId === decklistDeck.deckId ? { ...deck, cardCount: count } : deck))} />
         : renderDeckListView())}
       {currentView === 'deck-form' && renderDeckFormView()}
-      {currentView === 'collection' && username && <CollectionView key={username} />}
+      {currentView === 'collection' && username && <CollectionView key={username}
+        initialDeckId={collectionDeckId}
+        onAddCards={() => decks.length ? goToView('decks') : openCreateDeckForm()}
+        onOpenDeck={async id => {
+          try {
+            const deck = decks.find(item => item.deckId === id) ?? await apiRequest<Deck>(`/api/decks/${id}`)
+            goToView('decks')
+            setDecklistDeck(deck)
+          } catch (error) {
+            setActionError(error instanceof Error ? error.message : 'Unable to open this deck.')
+          }
+        }} />}
       {currentView === 'stats' && renderStatsView()}
     </main>
   )

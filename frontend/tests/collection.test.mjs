@@ -38,3 +38,14 @@ test('sorts within each deck, treating zero as a known mana value and missing me
   assert.deepEqual(groups.map(g => g.quantity), [3, 8])
   assert.deepEqual(groupInventory(cards, decks, 'deck', 'name')[0].entries.map(e => e.card.name), ['Niv', 'Sol Ring', 'Unknown title'])
 })
+
+test('All cards combines copies across decks and sorts by copies, with names breaking ties', () => {
+  const [all] = groupInventory(cards, decks, 'all', 'copies')
+  assert.equal(all.quantity, 11)
+  assert.deepEqual(all.entries.map(e => [e.card.name, e.quantity]), [
+    ['Island', 4], ['Sol Ring', 3], ['Niv', 2], ['Izzet Charm', 1], ['Unknown title', 1],
+  ])
+  assert.equal(all.entries[1].card.locations.length, 2)
+  const selected = buildInventory([decks[0]], catalog)
+  assert.equal(groupInventory(selected, [decks[0]], 'all', 'name')[0].quantity, 3)
+})

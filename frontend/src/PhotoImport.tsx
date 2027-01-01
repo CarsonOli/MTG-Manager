@@ -3,12 +3,11 @@ import { apiRequest } from './api'
 import { CardCamera } from './CardCamera'
 import { getCardNameCatalog } from './scryfall'
 
-type ReadCard = { name: string; uncertain: boolean }
-type ReviewCard = ReadCard & { include: boolean }
+import { ScanReview, type ReadCard } from './ScanReview'
 
 // The provider returns physical slots. Group quantities only after the player checks the photo.
-export function PhotoImport({ path, onAdd, onCancel }: {
-  path: string; onAdd: (names: string[]) => void; onCancel: () => void
+export function PhotoImport({ path, onAdd, onCancel, onPhotoSelected }: {
+  path: string; onAdd: (names: string[]) => void; onCancel: () => void; onPhotoSelected: () => void
 }) {
   const [method, setMethod] = useState<'openai' | 'device'>('openai')
   const [columnCount, setColumnCount] = useState(4)
@@ -19,16 +18,14 @@ export function PhotoImport({ path, onAdd, onCancel }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [columns, setColumns] = useState<ReviewCard[][]>([])
+  const [columns, setColumns] = useState<ReadCard[][]>([])
+  const [catalog, setCatalog] = useState<Map<string, string> | null>(null)
   const active = useRef<AbortController | null>(null)
 
   useEffect(() => () => active.current?.abort(), [])
   useEffect(() => {
-    if (!file) return
-    const url = URL.createObjectURL(file)
-    setPreview(url)
-    return () => URL.revokeObjectURL(url)
-  }, [file])
+    if (preview) return () => URL.revokeObjectURL(preview)
+  }, [preview])
 
   function choose(next: File) {
     setCamera(false)
@@ -37,7 +34,10 @@ export function PhotoImport({ path, onAdd, onCancel }: {
       setError('Choose a photo between 1 byte and 12 MB.')
       return
     }
+    if (columns.length && !window.confirm('Discard this review and replace the photo?')) return
+    setPreview(URL.createObjectURL(next))
     setFile(next)
+    onPhotoSelected()
     setColumns([])
     setNotice('')
   }
@@ -73,21 +73,13 @@ export function PhotoImport({ path, onAdd, onCancel }: {
         return
       }
       if (!catalog) setNotice('Card-name lookup is unavailable. Check the spellings before adding these cards.')
-      setColumns(result.columns.map(col => col.map(card => {
-        const exact = catalog?.get(card.name.toLowerCase())
-        return { name: exact ?? card.name, uncertain: card.uncertain || !exact, include: true }
-      })))
+      setCatalog(catalog)
+      setColumns(result.columns)
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Scan failed. Try again.')
     } finally { if (!controller.signal.aborted) setBusy(false) }
   }
 
-  function change(c: number, r: number, patch: Partial<ReviewCard>) {
-    setColumns(old => old.map((col, i) => i === c
-      ? col.map((card, j) => j === r ? { ...card, ...patch } : card) : col))
-  }
-
-  const included = columns.flat().filter(card => card.include)
   return <section className="photo-import" aria-label="Import cards from a photo">
     <h3>Import from a photo</h3>
     <p>Overlap cards in even columns with the full names visible. Fill the frame and angle the light away from shiny sleeves.</p>
@@ -98,7 +90,7 @@ export function PhotoImport({ path, onAdd, onCancel }: {
           onChange={e => { const next = e.target.files?.[0]; if (next) choose(next); e.target.value = '' }} /></label>
     </div>
     {camera && <CardCamera onCapture={choose} onClose={() => setCamera(false)} />}
-    {file && preview && <figure><a href={preview} target="_blank" rel="noreferrer" aria-label="Open full-size photo">
+    {file && preview && !columns.length && <figure><a href={preview} target="_blank" rel="noreferrer" aria-label="Open full-size photo">
       <img className="scan-preview" src={preview} alt="Selected card layout" /></a></figure>}
     {file && !columns.length && <fieldset className="scan-options" disabled={busy}>
       <legend>Recognition method</legend>
@@ -124,38 +116,9 @@ export function PhotoImport({ path, onAdd, onCancel }: {
     {busy && method === 'device' && <p role="status">{progress}</p>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
-    {columns.length > 0 && <>
-      <h4>Review {columns.flat().length} cards</h4>
-      <p>Compare each column with your photo. Edit titles, add missing cards, or uncheck extra readings.</p>
-      {columns.map((col, c) => <details key={c} open={col.some(card => card.uncertain) || undefined}>
-        <summary>Column {c + 1} · {col.length} rows</summary>
-        {col.map((card, r) => <div key={r} className="scan-row">
-          <input type="checkbox" aria-label={`Include column ${c + 1}, row ${r + 1}`} checked={card.include}
-            onChange={e => change(c, r, { include: e.target.checked })} />
-          <label>Row {r + 1}{card.uncertain && ' · Check title'}
-            <input value={card.name} maxLength={250} disabled={!card.include} placeholder="Unreadable title"
-              onChange={e => change(c, r, { name: e.target.value })} /></label>
-        </div>)}
-        <form className="scan-actions" onSubmit={event => {
-          event.preventDefault()
-          const position = new FormData(event.currentTarget).get('position')
-          const index = position === 'end' ? col.length : Number(position)
-          setColumns(old => old.map((items, i) => i === c
-            ? [...items.slice(0, index), { name: '', uncertain: true, include: true }, ...items.slice(index)]
-            : items))
-        }}>
-          <label>Insert position
-            <select name="position" defaultValue="end">
-              <option value="end">After last row</option>
-              {col.map((_, r) => <option key={r} value={r}>Before row {r + 1}</option>)}
-            </select>
-          </label>
-          <button className="button-text" type="submit">Add missing card to column {c + 1}</button>
-        </form>
-      </details>)}
-      <button className="button-primary" disabled={!included.length || included.some(card => !card.name.trim())}
-        onClick={() => onAdd(included.map(card => card.name.trim()))}>Add {included.length} reviewed cards</button>
-    </>}
-    <button className="button-text" onClick={onCancel}>Cancel import</button>
+    {columns.length > 0 && <ScanReview photo={preview} result={columns} catalog={catalog} onAdd={onAdd} />}
+    <button className="button-text" onClick={() => {
+      if (!file || window.confirm('Discard this photo and return to the decklist?')) onCancel()
+    }}>Cancel import</button>
   </section>
 }
