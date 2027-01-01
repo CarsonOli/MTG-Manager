@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import './App.css'
 import { CollectionView } from './CollectionView'
@@ -312,29 +312,35 @@ function App() {
   )
 
   // Loads public totals that can be shown before a visitor signs in.
-  async function loadPublicStats() {
+  function loadPublicStats(signal?: AbortSignal) {
+    return apiRequest<PublicDeckStats>('/api/stats/public', { signal })
+      .then(stats => {
+        if (signal?.aborted) return
+        setPublicStatsError('')
+        setPublicStats(stats)
+      })
+      .catch(error => {
+        if (!signal?.aborted) setPublicStatsError(error instanceof Error ? error.message : 'Unable to load public stats.')
+      })
+      .finally(() => { if (!signal?.aborted) setPublicStatsLoading(false) })
+  }
+
+  function refreshPublicStats() {
     setPublicStatsLoading(true)
     setPublicStatsError('')
-
-    try {
-      const statsResponse = await apiRequest<PublicDeckStats>('/api/stats/public')
-      setPublicStats(statsResponse)
-    } catch (error) {
-      setPublicStatsError(error instanceof Error ? error.message : 'Unable to load public stats.')
-    } finally {
-      setPublicStatsLoading(false)
-    }
+    return loadPublicStats()
   }
 
   // Loads all private dashboard data so protected views have current information.
-  async function loadDashboardData() {
+  const loadDashboardData = useCallback(async (signal?: AbortSignal) => {
     const [decksResponse, statsResponse, colorsResponse, archetypesResponse] = await Promise.all([
-      apiRequest<Deck[]>('/api/decks'),
-      apiRequest<DeckStats>('/api/stats/decks'),
-      apiRequest<LookupItem[]>('/api/lookups/color-identities'),
-      apiRequest<LookupItem[]>('/api/lookups/archetypes'),
+      apiRequest<Deck[]>('/api/decks', { signal }),
+      apiRequest<DeckStats>('/api/stats/decks', { signal }),
+      apiRequest<LookupItem[]>('/api/lookups/color-identities', { signal }),
+      apiRequest<LookupItem[]>('/api/lookups/archetypes', { signal }),
     ])
 
+    if (signal?.aborted) return
     setDecks(decksResponse)
     setStats(statsResponse)
     setColorIdentities(colorsResponse)
@@ -344,7 +350,15 @@ function App() {
       ...current,
       colorIdentityId: current.colorIdentityId || colorsResponse[0]?.id || 0,
     }))
-  }
+  }, [])
+
+  // Load private data only after the API confirms a restored or newly opened session.
+  const openAccount = useCallback((name: string, signal?: AbortSignal) => {
+    setUsername(name)
+    loadDashboardData(signal).catch((error: Error) => {
+      if (!signal?.aborted) setActionError(error.message)
+    })
+  }, [loadDashboardData])
 
   useEffect(() => {
     // Drop credentials saved by older clients and restore only a server-confirmed session.
@@ -352,7 +366,7 @@ function App() {
     localStorage.removeItem('mtgUsername')
     const controller = new AbortController()
     apiRequest<Pick<AuthResponse, 'username'>>('/api/auth/me', { signal: controller.signal })
-      .then(account => { if (!controller.signal.aborted) setUsername(account.username) })
+      .then(account => { if (!controller.signal.aborted) openAccount(account.username, controller.signal) })
       .catch(() => { /* Public views also work without a session. */ })
     const expired = () => window.location.reload()
     window.addEventListener('mtg-session-expired', expired)
@@ -360,27 +374,18 @@ function App() {
       controller.abort()
       window.removeEventListener('mtg-session-expired', expired)
     }
-  }, [])
+  }, [openAccount])
 
   useEffect(() => {
-    loadPublicStats()
+    const controller = new AbortController()
+    void loadPublicStats(controller.signal)
+    return () => controller.abort()
   }, [])
-
-  useEffect(() => {
-    if (!username) {
-      return
-    }
-
-    loadDashboardData().catch((error: Error) => {
-      setActionError(error.message)
-    })
-  }, [username])
 
   useEffect(() => {
     const topCommanderNames = publicStats?.topCommanders.map((item) => item.commander) ?? []
 
     if (topCommanderNames.length === 0) {
-      setTopCommanderCards({})
       return
     }
 
@@ -417,9 +422,6 @@ function App() {
     const selectedName = selectedCommanderCard?.name ?? ''
 
     if (currentView !== 'deck-form' || commanderQuery.length < 2 || commanderQuery === selectedName) {
-      setCommanderResults([])
-      setCommanderSearchLoading(false)
-      setCommanderSearchError('')
       return
     }
 
@@ -429,9 +431,10 @@ function App() {
       setCommanderSearchError('')
 
       try {
-        setCommanderResults(await searchCommanderCards(commanderQuery, controller.signal))
+        const results = await searchCommanderCards(commanderQuery, controller.signal)
+        if (!controller.signal.aborted) setCommanderResults(results)
       } catch (error) {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        if (!controller.signal.aborted) {
           setCommanderSearchError(error instanceof Error ? error.message : 'Unable to search Scryfall.')
         }
       } finally {
@@ -505,6 +508,9 @@ function App() {
 
   // User edits clear the selected card so saves only use a deliberate Scryfall result.
   function handleCommanderInputChange(value: string) {
+    setCommanderResults([])
+    setCommanderSearchError('')
+    setCommanderSearchLoading(false)
     setFormState({ ...formState, commander: value })
 
     if (selectedCommanderCard && selectedCommanderCard.name !== value.trim()) {
@@ -516,6 +522,7 @@ function App() {
     const matchingColorIdentity = getCommanderColorIdentityLookup(card, colorIdentities)
 
     setSelectedCommanderCard(card)
+    setCommanderSearchLoading(false)
     setCommanderResults([])
     setCommanderSearchError('')
     setFormState({
@@ -557,7 +564,7 @@ function App() {
       } catch {
         throw new Error('Your session could not be confirmed. Allow cookies for this site and try signing in again.')
       }
-      setUsername(authResponse.username)
+      openAccount(authResponse.username)
       setSessionNotice('')
       setCurrentView(postLoginView ?? 'decks')
       setPostLoginView(null)
@@ -648,7 +655,7 @@ function App() {
       setDecklistDeck(addCards ? deck : null)
       setCurrentView('decks')
       // A refresh failure must not invite another submission of an already-created deck.
-      await Promise.all([apiRequest<DeckStats>('/api/stats/decks').then(setStats), loadPublicStats()])
+      await Promise.all([apiRequest<DeckStats>('/api/stats/decks').then(setStats), refreshPublicStats()])
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Unable to save the deck.')
     } finally {
@@ -689,7 +696,7 @@ function App() {
         method: 'PUT',
         body: JSON.stringify(payload),
       })
-      await Promise.all([loadDashboardData(), loadPublicStats()])
+      await Promise.all([loadDashboardData(), refreshPublicStats()])
       return true
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Unable to update the deck record.')
@@ -718,7 +725,7 @@ function App() {
     setActionError('')
     try {
       await apiRequest<void>(`/api/decks/${deckId}`, { method: 'DELETE' })
-      await Promise.all([loadDashboardData(), loadPublicStats()])
+      await Promise.all([loadDashboardData(), refreshPublicStats()])
       if (editingDeckId === deckId) {
         resetDeckForm()
       }
@@ -1512,7 +1519,7 @@ function App() {
       {currentView === 'home' && renderHomeView()}
       {currentView === 'login' && renderAuthView()}
       {currentView === 'decks' && (decklistDeck && username
-        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} leaveGuard={leaveEditor} onClose={() => goToView('decks')}
+        ? <DecklistEditor key={decklistDeck.deckId} deck={decklistDeck} leaveGuardRef={leaveEditor} onClose={() => goToView('decks')}
             onCollection={() => goToView('collection', decklistDeck.deckId)}
             onSaved={count => setDecks(previous => previous.map(deck =>
               deck.deckId === decklistDeck.deckId ? { ...deck, cardCount: count } : deck))} />

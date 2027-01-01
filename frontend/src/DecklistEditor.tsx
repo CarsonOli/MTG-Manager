@@ -8,14 +8,14 @@ import type { Deck } from './types'
 
 type EditorProps = {
   deck: Deck
-  leaveGuard: RefObject<(() => boolean) | null>
+  leaveGuardRef: RefObject<(() => boolean) | null>
   onClose: () => void
   onCollection: () => void
   onSaved: (count: number) => void
 }
 
 // Keep the server revision separate from the editable draft and the current photo batch.
-export function DecklistEditor({ deck, leaveGuard, onClose, onCollection, onSaved }: EditorProps) {
+export function DecklistEditor({ deck, leaveGuardRef, onClose, onCollection, onSaved }: EditorProps) {
   const path = `/api/decks/${deck.deckId}/decklist`
   const [saved, setSaved] = useState<Decklist | null>(null)
   const [text, setText] = useState('')
@@ -44,20 +44,20 @@ export function DecklistEditor({ deck, leaveGuard, onClose, onCollection, onSave
 
   // All in-app exits share this check, including account sign-out and the global navigation.
   useLayoutEffect(() => {
-    leaveGuard.current = () => !saving && (!(dirty || hasPhoto) ||
+    leaveGuardRef.current = () => !saving && (!(dirty || hasPhoto) ||
       window.confirm('Discard your unsaved decklist or photo review and leave?'))
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (leaveGuard.current && (dirty || hasPhoto || saving)) {
+      if (leaveGuardRef.current && (dirty || hasPhoto || saving)) {
         event.preventDefault()
         event.returnValue = ''
       }
     }
     window.addEventListener('beforeunload', beforeUnload)
     return () => {
-      leaveGuard.current = null
+      leaveGuardRef.current = null
       window.removeEventListener('beforeunload', beforeUnload)
     }
-  }, [dirty, hasPhoto, saving, leaveGuard])
+  }, [dirty, hasPhoto, saving, leaveGuardRef])
 
   function finishImport() {
     setImporting(false)
