@@ -24,11 +24,8 @@ export function PhotoImport({ path, onAdd, onCancel, onPhotoSelected }: {
 
   useEffect(() => () => active.current?.abort(), [])
   useEffect(() => {
-    if (!file) return
-    const url = URL.createObjectURL(file)
-    setPreview(url)
-    return () => URL.revokeObjectURL(url)
-  }, [file])
+    if (preview) return () => URL.revokeObjectURL(preview)
+  }, [preview])
 
   function choose(next: File) {
     setCamera(false)
@@ -38,6 +35,7 @@ export function PhotoImport({ path, onAdd, onCancel, onPhotoSelected }: {
       return
     }
     if (columns.length && !window.confirm('Discard this review and replace the photo?')) return
+    setPreview(URL.createObjectURL(next))
     setFile(next)
     onPhotoSelected()
     setColumns([])
