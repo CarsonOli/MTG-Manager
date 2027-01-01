@@ -40,7 +40,9 @@ public class DecksController : ControllerBase
         const string sql = @"
             SELECT d.deck_id, d.user_id, d.color_identity_id, ci.code, ci.name,
                    d.archetype_id, a.name, d.deck_name, d.commander, d.bracket,
-                   d.wins, d.losses, d.description, d.created_at, d.updated_at
+                   d.wins, d.losses, d.description, d.created_at, d.updated_at,
+                   COALESCE((SELECT SUM(c.quantity) FROM mtg_private.collection_cards c
+                             WHERE c.deck_id = d.deck_id AND c.user_id = d.user_id), 0)::int
             FROM decks d
             JOIN color_identities ci ON ci.color_identity_id = d.color_identity_id
             LEFT JOIN archetypes a ON a.archetype_id = d.archetype_id
@@ -338,7 +340,9 @@ public class DecksController : ControllerBase
         const string sql = @"
             SELECT d.deck_id, d.user_id, d.color_identity_id, ci.code, ci.name,
                    d.archetype_id, a.name, d.deck_name, d.commander, d.bracket,
-                   d.wins, d.losses, d.description, d.created_at, d.updated_at
+                   d.wins, d.losses, d.description, d.created_at, d.updated_at,
+                   COALESCE((SELECT SUM(c.quantity) FROM mtg_private.collection_cards c
+                             WHERE c.deck_id = d.deck_id AND c.user_id = d.user_id), 0)::int
             FROM decks d
             JOIN color_identities ci ON ci.color_identity_id = d.color_identity_id
             LEFT JOIN archetypes a ON a.archetype_id = d.archetype_id
@@ -376,7 +380,8 @@ public class DecksController : ControllerBase
             Losses = reader.GetInt32(11),
             Description = reader.IsDBNull(12) ? null : reader.GetString(12),
             CreatedAt = reader.GetFieldValue<DateTimeOffset>(13),
-            UpdatedAt = reader.GetFieldValue<DateTimeOffset>(14)
+            UpdatedAt = reader.GetFieldValue<DateTimeOffset>(14),
+            CardCount = reader.GetInt32(15)
         };
     }
 }

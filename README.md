@@ -75,7 +75,7 @@ The frontend sends credentialed requests to the exact backend URL. Set the API o
 
 ## Decklists and photo import
 
-Open **Decklist** on a saved deck to type or paste a list, import a photo, or copy a quantity-and-name list. Include the commander if it is part of the physical list. Partial lists are supported. Existing decks start with an empty list and retain their game records.
+Choose **Add cards** or **View decklist** on a saved deck to paste a list, scan a photo, or copy a quantity-and-name list. Include the commander if it is part of the physical list. Partial lists are supported. Existing decks start with an empty list and retain their game records.
 
 For an existing installation, apply only the new Supabase migration `supabase/migrations/20261216000000_decklists.sql` after the previous migrations. The root schema also includes the table for fresh databases. The API's database role needs access to the private table (table owner or a backend role with RLS bypass). No new seed rows are required.
 
@@ -91,3 +91,9 @@ Use HTTPS or localhost for the in-page camera. Upload accepts JPEG, PNG and WebP
 2. Set `Jwt__Secret` to at least 32 random bytes on the Render API, update `ConnectionStrings__DefaultConnection` with the rotated password, and set `Cors__AllowedOrigins__0` to the exact Render frontend origin. Remove stale origins. Keep `OpenAI__ApiKey` on the API.
 3. Set `OpenAI__DailyScanLimit` on the API if desired. The default is 60 paid scan requests per UTC day across all users and instances. Zero pauses AI scanning. Each user is also limited to 30 attempts per hour per API instance. Sign-in and registration are limited to 20 and 5 attempts per ten minutes per connection address per API instance.
 4. Deploy the backend first, then rebuild the static frontend. Sign in again, reload, open Collection, and sign out. Rotating the signing secret invalidates existing tokens.
+
+## Collection and scan review
+
+Apply `supabase/migrations/20270101000000_collection_cards.sql` **before deploying the updated API**, then deploy the frontend. This migration creates the private, invoker-rights inventory view. It reads existing decklists in place, so there is no backfill or seed change. Installations using a dedicated API role also need schema usage and SELECT on this view, in addition to their existing owner-scoped access to the source tables.
+
+Collection opens with all saved cards combined across decks. Filter by deck, search by name, sort by copies or mana value, and expand a card to open its deck. A saved decklist links back to its filtered collection. Scan reviews keep physical column order and require confirmation for uncertain included titles. Add each photo to the draft, then save the decklist to update Collection.
